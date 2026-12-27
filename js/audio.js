@@ -312,7 +312,7 @@
   function ringStep(now) { ringN = now - ringT < 4 ? Math.min(7, ringN + 1) : 0; ringT = now; return ringN; }
   const SFX = {
     /* --- feedback --- */
-    hit(v) { const k = rr(0.95, 1.06); tone('square', 1900 * k, 1100 * k, 0.04, 0.11 * v, 0, null, 0.002); noise(0.022, 0.22 * v, 5200, 3800, 1.2, 0); },
+    hit(v) { const k = rr(0.95, 1.06); noise(0.009, 0.42 * v, 6200, 4800, 0.8, 0); tone('square', 2300 * k, 1300 * k, 0.032, 0.1 * v, 0, null, 0.0004); tone('sine', 3450 * k, 3300 * k, 0.045, 0.06 * v, 0, null, 0.0004); },
     crit(v) { noise(0.02, 0.3 * v, 7000, 5000, 1, 0, 'highpass'); metal([2093, 3136, 4699], 0.16, 0.16 * v); tone('sine', 1568, 2637, 0.07, 0.11 * v, 0.02); },
     armor_tink(v) {
       const d = A.ctx.createBiquadFilter(); d.type = 'lowpass'; d.frequency.value = 1700; d.connect(output());
@@ -321,8 +321,10 @@
       noise(0.035, 0.22 * v, 900, 500, 3, 0, 'bandpass', d);
     },
     kill(v) {
-      noise(0.24, 0.42 * v, 3800, 260, 0.8, 0, 'lowpass');
-      thump(190, 55, 0.2, 0.34 * v);
+      noise(0.012, 0.5 * v, 5600, 4200, 0.7, 0);                       // the snap that says it is done, then the wreck
+      metal([2489, 3729, 5274], 0.09, 0.12 * v, 0.004);
+      noise(0.2, 0.42 * v, 4200, 320, 0.8, 0, 'lowpass');
+      thump(200, 62, 0.15, 0.27 * v);
       debris(5, 0.2, 0.3 * v, 1800, 5200, 0.04);
       tone('square', 520, 130, 0.14, 0.07 * v);
       metal([1319, 1976], 0.22, 0.1 * v, 0.075);

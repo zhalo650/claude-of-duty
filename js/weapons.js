@@ -25,6 +25,9 @@
    SETTINGS (contract 19.8), read when they matter; missing or default = the game as it was: autoReload, and shake for the punch's
    own jolt of the view. DAMAGE NUMBERS: event dmg(x, y, z, amount, crit, armored, dead) for each target hit; the same record is in G.ws.lastDmg
    (SS.emit passes only four arguments). For the view and the movement: G.ws.quickDraw (this draw is a return within 1 s) and
+   WHAT THE GUNS LEARN (SS.balance.mods, by wave; never in a duel): MOD.<id> = how many robots more. drill, skip, arc are extra hits of the
+   same trigger pull (addHit), so they are dealt with it; burn lives on the robot (b.burn) and cluster in the pooled BOMBS.
+   A kit when every gun is Mk V tunes the gun in hand (ws.tune): faster fire and reload, the same damage.
    G.ws.noSprint (trigger or aim: no sprint). G.ws.loose (0 planted .. 1 no footing): how much of the air spread an aimed gun has. */
 (function () {
   const SS = window.SS, W = SS.world, F = SS.fx, B = SS.bots, A = SS.audio, I = SS.input, G = SS.game, PL = SS.player;
@@ -61,7 +64,7 @@
   /* The Twin Rivets: every one is SS.bal('weapons.pistol.akimbo.<name>'). wave: the unlock. mag, rate (tap and hold times), spread (hip),
      bloom (per shot and its cap), move (moving and air spread), reload (time), aim (spread kept while aiming): factors on the Rivet.
      zoom: of the aim. magOut .. rack: the reload's steps in the Rivet's seconds, before the reload factor. */
-  const AK_DEF = { wave: 11, mag: 2, rate: 0.72, spread: 1.6, bloom: 1.3, move: 1.3, zoom: 0.88, aim: 0.6, reload: 1.75,
+  const AK_DEF = { wave: 11, level: 0, dmg: 1, pen: 0, mag: 2, rate: 0.72, spread: 1.6, bloom: 1.3, move: 1.3, zoom: 0.88, aim: 0.6, reload: 1.75,
     magOut: 0.22, magIn: 0.66, magIn2: 1.02, rack: 1.22 };
   const AK_STEPS = ['magOut', 'magIn', 'magIn2', 'rack'];
   const AK = {};
@@ -74,20 +77,24 @@
 
   const ws = G.ws = { akimbo: false, side: 0, index: 0, level: [0, 0, 0, 0, 0], mag: [0, 0, 0, 0, 0], ammo: { rounds: 0, shells: 0, cells: 0, rockets: 0 }, reload: null };
 
+  ws.tune = [0, 0, 0, 0, 0];                     /* kits beyond Mk V */
+
   /* write the numbers of weapon i at its current level into its table row, so the HUD and the viewmodel see what is true now */
   function apply(i) {
     const w = WEAPONS[i], id = w.id, L = ws.level[i], b = SS.balance.weapons[id], lv = SS.balance.levels, f = FEEL[id];
-    const dm = lv.dmg[L], rm = lv.reload[L], ammo = b.ammo ? SS.balance.ammo[b.ammo] : null;
+    const tuned = 1 - (ws.tune[i] ? ws.tune[i] * bal('tune.step', 0.04) : 0);
+    const dm = lv.dmg[L], rm = lv.reload[L] * tuned, ammo = b.ammo ? SS.balance.ammo[b.ammo] : null;
     w.unlock = b.unlock; w.rate = b.rate; w.hold = b.hold || (w.auto ? b.rate : Math.max(b.rate, bal('weapons.' + id + '.hold', id === 'shotgun' ? 0.55 : b.rate)));
     w.dmg = b.dmg * dm; w.pellets = b.pellets; w.falloff = b.falloff || [999, 999, 1];
     w.splash = b.splash ? [b.splash[0], b.splash[1] * dm] : null;
     w.charge = b.charge || 0;
     w.mag = lv.mag[id] ? lv.mag[id][L] : b.mag;
     w.pen = Math.max(b.pen || 0, lv.pen[id] ? lv.pen[id][L] : 0);
-    w.ammo = b.ammo; w.start = ammo ? ammo.start : 0; w.max = ammo ? ammo.max : 0; w.gain = ammo ? ammo.gain : 0;
+    w.ammo = b.ammo; w.start = ammo ? ammo.start : 0; w.max = ammo ? Math.round(ammo.max * (lv.reserve ? lv.reserve[L] : 1)) : 0; w.gain = ammo ? ammo.gain : 0;
     const k = b.reload.durEmpty / FEEL_EMPTY[id];
     const r = w.reload = { dur: b.reload.dur * rm, durEmpty: b.reload.durEmpty * rm };
     for (const s in f.steps) r[s] = f.steps[s] * k * rm;
+    if (tuned < 1) { w.rate *= tuned; w.hold *= tuned; }
     /* the row as the single gun has it; the pair rewrites it */
     w.full = f.full; w.ads = f.ads; w.spread = f.spread; w.akimbo = false;
     if (i !== 0) return;
@@ -97,6 +104,7 @@
     w.ads = { time: f.ads.time, zoom: AK.zoom, sights: false };
     w.spread = f.spread * AK.spread;
     w.mag = Math.round(w.mag * AK.mag);
+    w.dmg *= AK.dmg; w.pen = Math.max(w.pen, AK.pen);
     w.rate *= AK.rate; w.hold *= AK.rate;
     r.dur *= AK.reload; r.durEmpty *= AK.reload;
     for (const n of AK_STEPS) r[n] = AK[n] * k * rm * AK.reload;
@@ -135,17 +143,20 @@
 
   /* ---------- live state ---------- */
   let rockets = [], rocketId = 0;
+  const BOMBS = [];                               /* the cluster rocket's: a fixed pool, no model (they burst within half a second) */
+  for (let i = 0; i < 15; i++) BOMBS.push({ on: false, t: 0, x: 0, y: 0, z: 0, dmg: 0, rad: 0, pen: 0 });
   const ROCKET_SPEED = 38;
   const mz = { x: 0, y: 0, z: 0 }, aimPt = { x: 0, y: 0, z: 0 };
   const S = {};                                   // private timers
   function resetTimers() {
-    Object.assign(S, { pressBuf: 0, reloadBuf: 0, rep: 0, emptyT: 0, dryT: 0, meleeCd: 0, meleeBuf: 0, mk: 0, mkv: 0, bloom: 0, vk: 0, pendP: 0, pendY: 0, recP: 0, recY: 0, adsOn: false, wasSprint: false, shotI: 0, loose: 0, rest: 0.2, rl: null, charging: false, commit: false, vented: false, clock: 0, leftI: -1, leftT: -9, over: 0, lower: 0, akDone: false, duel: false });
+    Object.assign(S, { pressBuf: 0, reloadBuf: 0, rep: 0, emptyT: 0, dryT: 0, meleeCd: 0, meleeBuf: 0, mk: 0, mkv: 0, bloom: 0, vk: 0, pendP: 0, pendY: 0, recP: 0, recY: 0, adsOn: false, wasSprint: false, shotI: 0, loose: 0, rest: 0.2, rl: null, charging: false, commit: false, vented: false, clock: 0, leftI: -1, leftT: -9, over: 0, lower: 0, akDone: false, duel: false, main: -1, kingRaw: 0, modAt: -1, say: null, sayT: 0 });
     punch.on = false; punch.bot = punch.prop = punch.foe = null;
   }
   WP.reset = function () {
     const paired = ws.akimbo;
     ws.akimbo = false; ws.side = 0;
     ws.level = [0, 0, 0, 0, 0];
+    ws.tune = [0, 0, 0, 0, 0];
     for (let i = 0; i < WEAPONS.length; i++) { apply(i); ws.mag[i] = WEAPONS[i].mag; }
     Object.assign(ws.ammo, { rounds: 0, shells: 0, cells: 0, rockets: 0 });
     Object.assign(ws, { index: 0, cool: 0.3, swap: 0, quickDraw: false, noSprint: false, kick: 0, reload: null, ads: 0, scoped: 0, bloom: 0, shotSeq: 0, sinceShot: 9, loose: 0, slideLocked: false, sprintOut: 0, charge: 0, barrel: 0, melee: 0, meleeHit: null, inspect: 0 });
@@ -153,7 +164,7 @@
     WP.clear();
     if (paired) SS.emit('akimbo', false);
   };
-  WP.clear = function () { for (const r of rockets) { r.on = false; r.m.visible = false; } };
+  WP.clear = function () { for (const r of rockets) { r.on = false; r.m.visible = false; } for (const b of BOMBS) b.on = false; };
   /* weapons are not ticked once the player is down, so nothing may be left mid-air: no scope, no zoom, no punch */
   SS.on('die', () => {
     ws.ads = 0; ws.scoped = 0; V.zoom = 1; punch.on = false; ws.charge = 0; ws.noSprint = false; S.charging = S.commit = false;
@@ -247,6 +258,29 @@
     }
   }
 
+  /* ---------- what the guns learn on the way ---------- */
+  const MOD = WP.mods = { drill: 0, burn: 0, skip: 0, arc: 0, cluster: 0 };
+  /* once per wave: what is known by now, and the news of the wave that has just begun */
+  function syncMods(duel) {
+    const wave = duel ? 0 : G.wave;
+    if (S.modAt === wave) return;
+    S.modAt = wave;
+    for (const id in MOD) MOD[id] = 0;
+    const list = SS.balance.mods || [];
+    for (let i = 0; i < list.length; i++) {
+      const m = list[i];
+      if (m.wave > wave) continue;
+      MOD[m.id] = Math.max(MOD[m.id], m.n);
+      if (m.wave === wave) { S.say = m.say; S.sayT = bal('mod.sayAfter', 3); }       /* after the wave's own banner */
+    }
+  }
+  function news(dt) {
+    if (!S.say || (S.sayT -= dt) > 0) return;
+    SS.hud.toast(S.say, 5); A.play('upgrade');
+    SS.vm.muzzleWorld(mz, 0); F.sparks(mz.x, mz.y, mz.z, 12, 0xffd27a, 2.5, 0.4);
+    S.say = null;
+  }
+
   /* ---------- hits: everything one trigger pull touches is added up, then dealt once per target ---------- */
   const hits = [];                              // pooled { o, prop, dmg, crit, x, y, z }
   let nh = 0;
@@ -291,14 +325,14 @@
       }
       if (h.prop) { SS.props.damage(h.o, h.dmg, h.x, h.y, h.z); h.o = null; continue; }
       const b = h.o;
-      let dead = false, crit = false, armored = true, any = false;
+      let dead = false, crit = false, armored = true, any = false, raw = 0;
       const hp0 = b.hp;
       for (let j = i; j < nh; j++) {                /* the weak-point and body shares of one robot, weak point first */
         const q = hits[j];
         if (q.o !== b) continue;
         q.o = null;
         if (b.dead) continue;
-        any = true;
+        any = true; raw += q.dmg;
         if (B.damage(b, q.dmg, q.x, q.y, q.z, q.crit, pen)) dead = true;
         if (q.crit) crit = true;
         if (!b.lastArmored) armored = false;
@@ -307,10 +341,69 @@
         bot = true;
         if (!armored && F.impact) F.impact(h.x, h.y, h.z, -dx, -dy, -dz, color, big, 'robot');
         report(b, dead, crit, armored, h.x, h.y, h.z, dx, dy, dz, hp0 - b.hp);
+        if (MOD.burn && !dead && shotW.id === 'shotgun') ignite(b, raw);
+        if (b.type === 'boss') shakeLoose(b, raw);
       }
     }
     nh = 0;
     return bot;
+  }
+
+  /* ---------- fire shells: a share of what the pull did burns off over a few seconds; a second pull refreshes it, it does not add up ---------- */
+  const BURN_EVERY = 0.3;
+  let burning = false;
+  function ignite(b, raw) {
+    const all = raw * bal('mod.burn.share', 0.5);
+    if (!(b.burn > all)) { b.burn = all; b.burnR = all / bal('mod.burn.secs', 3); }
+    b.burnT = BURN_EVERY; burning = true;
+    F.sparks(b.x, midY(b), b.z, 10, 0xff8a2a, 4, 0.5, -2);
+  }
+  function updateBurn(dt) {
+    if (!burning) return;
+    burning = false;
+    for (let i = B.list.length - 1; i >= 0; i--) {
+      const b = B.list[i];
+      if (!b || b.dead || !(b.burn > 0)) continue;
+      burning = true;
+      if ((b.burnT -= dt) > 0) continue;
+      b.burnT += BURN_EVERY;
+      const y = midY(b), amt = Math.min(b.burn, b.burnR * BURN_EVERY), hp0 = b.hp;
+      b.burn -= amt; if (b.burn < 0.01) b.burn = 0;
+      const dead = B.damage(b, amt, b.x, y, b.z, false, WEAPONS[2].pen);
+      F.puff(b.x + (Math.random() - 0.5) * b.r, y + 0.25, b.z + (Math.random() - 0.5) * b.r, 0xff7a20, 0.7, 1.7, 0.34);        /* flames up the front of it */
+      F.sparks(b.x, y + 0.2, b.z, 7, 0xffa040, 2.6, 0.6, -4);
+      if (F.smoke) F.smoke(b.x, y + 0.5, b.z, 0.3, 0.6);
+      if (dead) { A.play('hit'); SS.hud.hitmark(true, false, false); SS.emit('hit', b, true, false, false); }
+      sayDmg(b.x, y, b.z, hp0 - b.hp, false, false, dead);
+    }
+  }
+
+  /* ---------- ammunition for the gun the player leans on ---------- */
+  const isGuest = () => !!(SS.net && SS.net.active && !SS.net.isHost);
+  /* the ammo gun fired last, and whether it is running dry: magazine and reserve below dryShare of its full reserve */
+  function mainDry() {
+    const w = WEAPONS[S.main];
+    return !!w && !!w.ammo && ws.mag[S.main] + ws.ammo[w.ammo] < w.max * bal('drops.dryShare', 0.3);
+  }
+  /* stage.js sends 'kill' and then rolls the drop with drops.ammoChance */
+  SS.on('kill', () => {
+    const D = SS.balance.drops;
+    D.ammoChance = mainDry() ? bal('drops.ammoDry', 0.65) : bal('drops.ammoBase', 0.3);
+  });
+  /* the King takes a wave's worth of rounds and drops nothing until he is scrap: with the gun dry, hits on him shake a box loose */
+  const spot = { x: 0, z: 0 };
+  function shakeLoose(b, raw) {
+    if (inDuel() || isGuest() || !mainDry()) return;
+    if ((S.kingRaw += raw) < bal('drops.kingEvery', 700)) return;
+    const PK = SS.pickups, w = WEAPONS[S.main];
+    if (!PK || !PK.KINDS[w.ammo]) return;
+    S.kingRaw = 0;
+    const dx = p.x - b.x, dz = p.z - b.z, d = Math.hypot(dx, dz) || 1, k = Math.min(1, (b.r + 2.5) / d);
+    spot.x = b.x + dx * k; spot.z = b.z + dz * k;
+    W.resolveCircle(spot, 0.8, 0);
+    if (W.heightAt(spot.x, spot.z) > 0) { spot.x = p.x; spot.z = p.z; }
+    PK.spawn(w.ammo, spot.x, spot.z);
+    F.sparks(b.x, midY(b), b.z, 14, w.color, 7, 0.5);
   }
 
   let nb = null, nt = 0, nc = false, pr = null, pt = 0;
@@ -334,15 +427,67 @@
   const pierceProp = (o, t) => { if (o.state !== 'dead') addHit(o, true, shotDmg * fall(shotW, t), false, eye.x + sdx * t, eye.y + sdy * t, eye.z + sdz * t); };
   const pierceFoe = (m, t, crit) => addHit(m, FOE, shotDmg * fall(shotW, t), crit, eye.x + sdx * t, eye.y + sdy * t, eye.z + sdz * t);
 
+  /* the robots along a drill round, nearest first (pooled) */
+  const ROW = [{ b: null, t: 0, c: false }, { b: null, t: 0, c: false }, { b: null, t: 0, c: false }, { b: null, t: 0, c: false }];
+  let rowN = 0, rowMax = 0;
+  const pickRow = (b, t, crit) => {
+    let i = rowN < rowMax ? rowN++ : rowMax - 1;
+    if (i === rowMax - 1 && ROW[i].b && ROW[i].t <= t) return;
+    while (i > 0 && ROW[i - 1].t > t) { ROW[i].b = ROW[i - 1].b; ROW[i].t = ROW[i - 1].t; ROW[i].c = ROW[i - 1].c; i--; }
+    ROW[i].b = b; ROW[i].t = t; ROW[i].c = crit;
+  };
+  /* on to the nearest robot in sight that this pull has not touched, n times: skip rounds and the arc bolt */
+  const touched = (b) => { for (let i = 0; i < nh; i++) if (hits[i].o === b) return true; return false; };
+  function jumpOn(x, y, z, n, range, dmg, keep, color, width) {
+    while (n-- > 0) {
+      let best = null, bd = range;
+      for (let i = 0; i < B.list.length; i++) {
+        const b = B.list[i];
+        if (b.dead || b.spawnT > 0.5 || touched(b)) continue;
+        const d = Math.hypot(b.x - x, midY(b) - y, b.z - z) - b.r;
+        if (d < bd && W.los(x, y, z, b.x, midY(b), b.z)) { bd = d; best = b; }
+      }
+      if (!best) return;
+      dmg *= keep;
+      const my = midY(best), ex = x - best.x, ey = y - my, ez = z - best.z, l = Math.hypot(ex, ey, ez) || 1, s = Math.min(1, best.r * 0.7 / l);
+      const hx = best.x + ex * s, hy = my + ey * s, hz = best.z + ez * s;
+      addHit(best, false, dmg, false, hx, hy, hz);
+      F.tracer(x, y, z, hx, hy, hz, color, width, 0.14);
+      F.sparks(x, y, z, 4, color, 6, 0.25);
+      x = hx; y = hy; z = hz;
+    }
+  }
+
   function hitscan(dx, dy, dz, w, dmg) {
     const wall = W.raycast(eye.x, eye.y, eye.z, dx, dy, dz, 150);
     const wallT = wall ? wall.t : 150;
+    /* W.hit is reused by the sight checks of a jump: the surface is read now */
+    const wnx = wall && wall.nx !== undefined ? wall.nx : -dx, wny = wall && wall.ny !== undefined ? wall.ny : -dy, wnz = wall && wall.nz !== undefined ? wall.nz : -dz;
     let endT = wallT, stopped = false;
     shotDmg = dmg; shotW = w; sdx = dx; sdy = dy; sdz = dz;
+    const drill = MOD.drill && w.id === 'smg';
     if (w.pierce) {
       B.rayEach(eye.x, eye.y, eye.z, dx, dy, dz, wallT, pierceBot);
       if (SS.props && SS.props.rayEach) SS.props.rayEach(eye.x, eye.y, eye.z, dx, dy, dz, wallT, pierceProp);
       if (rayFoe(eye.x, eye.y, eye.z, dx, dy, dz, wallT)) pierceFoe(fm, ft, fc);       /* once, however often the ray met him */
+      if (MOD.arc) {                                /* from the nearest robot on the beam */
+        let a = null;
+        for (let i = 0; i < nh; i++) { const h = hits[i]; if (!h.prop && (!a || (h.x - eye.x) * dx + (h.y - eye.y) * dy + (h.z - eye.z) * dz < (a.x - eye.x) * dx + (a.y - eye.y) * dy + (a.z - eye.z) * dz)) a = h; }
+        if (a) arcFrom(a, dmg);
+      }
+    } else if (drill) {
+      const t = nearest(eye.x, eye.y, eye.z, dx, dy, dz, wallT);
+      if (nb) {                                     /* through him and into the next; a prop or a wall stops it */
+        pr = null;
+        if (SS.props && SS.props.rayEach) SS.props.rayEach(eye.x, eye.y, eye.z, dx, dy, dz, wallT, pickProp);
+        const lim = pr ? pt : wallT;
+        rowN = 0; rowMax = Math.min(ROW.length, MOD.drill + 1);
+        for (let i = 0; i < ROW.length; i++) ROW[i].b = null;
+        B.rayEach(eye.x, eye.y, eye.z, dx, dy, dz, lim, pickRow);
+        const keep = bal('mod.drill.keep', 0.75);
+        for (let i = 0; i < rowN; i++) { pierceBot(ROW[i].b, ROW[i].t, ROW[i].c); shotDmg *= keep; }
+        if (rowN >= rowMax) { endT = ROW[rowN - 1].t; stopped = true; } else if (pr) { pierceProp(pr, pt); endT = pt; stopped = true; }
+      } else if (pr) { pierceProp(pr, t); endT = t; stopped = true; }
     } else {
       const t = nearest(eye.x, eye.y, eye.z, dx, dy, dz, wallT);
       if (nb) { pierceBot(nb, t, nc); endT = t; stopped = true; } else if (pr) { pierceProp(pr, t); endT = t; stopped = true; }
@@ -350,12 +495,16 @@
     }
     const x = eye.x + dx * endT, y = eye.y + dy * endT, z = eye.z + dz * endT;
     if (w.pierce) { F.tracer(mz.x, mz.y, mz.z, x, y, z, 0x39e6ff, 0.2, 0.32); F.tracer(mz.x, mz.y, mz.z, x, y, z, 0xffffff, 0.07, 0.2); }
-    else F.tracer(mz.x, mz.y, mz.z, x, y, z, w.color, w.pellets > 1 ? 0.03 : 0.05, 0.075);
+    else F.tracer(mz.x, mz.y, mz.z, x, y, z, drill ? 0xffa040 : w.color, w.pellets > 1 ? 0.03 : drill ? 0.07 : 0.05, 0.075);
+    if (MOD.skip && w.akimbo && !pr && (nb || (wall && !stopped))) {       /* off a robot or off the wall it met */
+      jumpOn(x + (nb ? -dx : wnx) * 0.08, y + (nb ? -dy : wny) * 0.08, z + (nb ? -dz : wnz) * 0.08, MOD.skip, bal('mod.skip.range', 9), dmg, bal('mod.skip.keep', 0.5), 0xffe08a, 0.05);
+    }
     if (wall && !stopped) {
-      const nx = wall.nx !== undefined ? wall.nx : -dx, ny = wall.ny !== undefined ? wall.ny : -dy, nz = wall.nz !== undefined ? wall.nz : -dz;
-      if (F.impact) F.impact(x, y, z, nx, ny, nz, w.color, w.pierce, yardStuff(x, y, z, nx, ny, nz));
+      if (F.impact) F.impact(x, y, z, wnx, wny, wnz, w.color, w.pierce, yardStuff(x, y, z, wnx, wny, wnz));
     }
   }
+
+  function arcFrom(h, dmg) { jumpOn(h.x, h.y, h.z, MOD.arc, bal('mod.arc.range', 9), dmg, bal('mod.arc.keep', 0.4), 0x39e6ff, 0.12); }
 
   /* ---------- rockets ---------- */
   /* the thing in flight is the round that was seen sitting in the launcher: the model's own 'rocket' part, a flame behind it */
@@ -410,18 +559,46 @@
     blastHit = true;
     foeHit(m, r.splash * (1 - (d / r.rad) * 0.75), false, 'launcher', m.x, foeMid(m), m.z, 0, 1, 0, null, false);
   };
+  function splashBots(x, y, z, rad, splash, pen, skip, dx, dy, dz) {
+    let any = false;
+    for (let i = B.list.length - 1; i >= 0; i--) {
+      const b = B.list[i];
+      if (!b || b === skip || b.dead || b.spawnT > 0.5) continue;
+      const by = midY(b), d = Math.max(0, Math.hypot(b.x - x, by - y, b.z - z) - b.r);
+      if (d < rad) { const hp0 = b.hp, dead = B.damage(b, splash * (1 - (d / rad) * 0.75), b.x, by, b.z, false, pen); any = true; report(b, dead, false, !!b.lastArmored, b.x, by, b.z, dx, dy, dz, hp0 - b.hp); }
+    }
+    return any;
+  }
+  /* the cluster rocket: bombs thrown out in a ring, bursting one after the other. They do not hurt the player */
+  function scatterBombs(r, x, y, z) {
+    const a0 = Math.random() * 6.28, n = MOD.cluster, far = bal('mod.cluster.spread', 2.6);
+    let k = 0;
+    for (const b of BOMBS) {
+      if (b.on) continue;
+      const a = a0 + k * 6.283 / n;
+      b.on = true; b.t = 0.22 + 0.13 * k; b.x = x + Math.cos(a) * far; b.y = y; b.z = z + Math.sin(a) * far;
+      b.dmg = r.splash * bal('mod.cluster.share', 0.4); b.rad = bal('mod.cluster.radius', 3.2); b.pen = r.pen;
+      F.tracer(x, y, z, b.x, b.y, b.z, 0xffb347, 0.08, 0.2);
+      if (++k >= n) break;
+    }
+  }
+  function updateBombs(dt) {
+    for (let i = 0; i < BOMBS.length; i++) {
+      const b = BOMBS[i];
+      if (!b.on || (b.t -= dt) > 0) continue;
+      b.on = false;
+      F.explosion(b.x, b.y, b.z, 0.8, 0xff7a3d); A.play('explode', 0.5);
+      splashBots(b.x, b.y, b.z, b.rad, b.dmg, b.pen, null, 0, 1, 0);
+    }
+  }
   function explodeRocket(r, x, y, z, direct, crit, prop, foe) {
     endRocket(r, x, y, z);
     F.explosion(x, y, z, 1.7, 0xff7a3d); A.play('explode'); PL.shake(0.3);
     let any = false;
     if (direct && !direct.dead) { const hp0 = direct.hp, dead = B.damage(direct, r.dmg, x, y, z, crit, r.pen); any = true; report(direct, dead, crit, !!direct.lastArmored, x, y, z, r.dx, r.dy, r.dz, hp0 - direct.hp); }
     if (prop) SS.props.damage(prop, r.dmg, x, y, z);
-    for (let i = B.list.length - 1; i >= 0; i--) {
-      const b = B.list[i];
-      if (!b || b === direct || b.dead || b.spawnT > 0.5) continue;
-      const by = midY(b), d = Math.max(0, Math.hypot(b.x - x, by - y, b.z - z) - b.r);
-      if (d < r.rad) { const hp0 = b.hp, dead = B.damage(b, r.splash * (1 - (d / r.rad) * 0.75), b.x, by, b.z, false, r.pen); any = true; report(b, dead, false, !!b.lastArmored, b.x, by, b.z, r.dx, r.dy, r.dz, hp0 - b.hp); }
-    }
+    if (splashBots(x, y, z, r.rad, r.splash, r.pen, direct, r.dx, r.dy, r.dz)) any = true;
+    if (MOD.cluster) scatterBombs(r, x, y, z);
     if (SS.props && SS.props.blast) SS.props.blast(x, y, z, r.rad, r.splash);
     if (inDuel()) {
       blastHit = false; blastR = r; blastDirect = foe;
@@ -489,6 +666,7 @@
       else hitscan(dx, dy, dz, w, w.dmg * od);
     }
     G.shots++;
+    if (w.ammo) S.main = i;
     if (dealHits(w.pen, ax, ay, az, w.color, w.pierce)) G.hits++;
     ws.mag[i]--;
     ws.shotSeq++; ws.sinceShot = 0; ws.inspect = 0;
@@ -623,9 +801,10 @@
   const KICK_W = 22;
   const meleeKick = (peak) => { S.mkv += peak * shakeK() * KICK_W * Math.E; };     /* (PL.shake is scaled where the camera is placed) */
 
+  /* the punch: the duel's numbers, or against robots balance.melee.run */
+  const fist = (k) => { const m = SS.balance.melee, r = m.run; return !inDuel() && r && r[k] !== undefined ? r[k] : m[k]; };
   function melee() {
-    const m = SS.balance.melee;
-    S.meleeCd = m.cd; S.meleeBuf = 0; ws.melee = 1; ws.inspect = 0; ws.charge = 0; S.charging = S.commit = false;
+    S.meleeCd = fist('cd'); S.meleeBuf = 0; ws.melee = 1; ws.inspect = 0; ws.charge = 0; S.charging = S.commit = false;
     cancelReload();
     A.play('melee_swing');
     findMelee(punch);
@@ -656,7 +835,7 @@
   }
 
   function contact() {
-    const m = SS.balance.melee, dmg = m.dmg * (p.od > 0 ? 2 : 1);
+    const m = SS.balance.melee, dmg = fist('dmg') * (p.od > 0 ? 2 : 1);
     punch.on = false;
     const lost = punch.foe ? !foeThere(punch.foe) || Math.hypot(punch.foe.x - p.x, punch.foe.z - p.z) - FOE_R > bal('melee.botReach', 3.2) + 0.8
       : punch.kind === 'robot' ? punch.bot.dead || Math.hypot(punch.bot.x - p.x, punch.bot.z - p.z) - punch.bot.r > bal('melee.botReach', 3.2) + 0.8
@@ -715,14 +894,16 @@
   };
   /* the run has reached the wave: once in a run, and the pair comes straight into the hands */
   function unlockAkimbo() {
-    if (!WP.setAkimbo(true)) return;
+    const was = ws.level[0];
+    ws.level[0] = Math.max(was, Math.min(SS.balance.levels.dmg.length - 1, bal('weapons.pistol.akimbo.level', 0)));     /* it comes tuned, never a relic of wave 1 */
+    if (!WP.setAkimbo(true)) { ws.level[0] = was; return; }
     if (ws.index !== 0) { WP.switchTo(0); ws.cool = Math.max(ws.cool, 0.4); }
   }
 
   /* the first tick of a duel: Mk I and one Rivet. Magazines and reserves stay as duel.js set them. */
   function enterDuel() {
     WP.setAkimbo(false);
-    for (let i = 0; i < WEAPONS.length; i++) if (ws.level[i]) { ws.level[i] = 0; apply(i); ws.mag[i] = Math.min(ws.mag[i], WEAPONS[i].mag); }
+    for (let i = 0; i < WEAPONS.length; i++) if (ws.level[i] || ws.tune[i]) { ws.level[i] = 0; ws.tune[i] = 0; apply(i); ws.mag[i] = Math.min(ws.mag[i], WEAPONS[i].mag); }
     WP.clear();
   }
 
@@ -732,7 +913,9 @@
     if (duel !== S.duel) { S.duel = duel; if (duel) enterDuel(); }
     /* the trigger and the fist are shut while I am down, in the countdown and after the match */
     const shut = duel && (p.alive === false || SS.duel.state === 'countdown' || SS.duel.state === 'over');
-    updateRockets(dt);
+    syncMods(duel);
+    updateRockets(dt); updateBombs(dt); updateBurn(dt);
+    if (S.say) news(dt);
     if (!duel && !S.akDone && G.wave >= AK.wave && SS.vm && SS.vm.akimbo) unlockAkimbo();
     if (I.select >= 0) WP.switchTo(I.select, true);
     if (I.next) WP.cycle(I.next);
@@ -745,7 +928,7 @@
     S.clock += dt;
     ws.swap = Math.max(0, ws.swap - dt * (ws.quickDraw ? QUICK_RATE : 5));
     ws.melee = Math.max(0, ws.melee - dt / 0.4);
-    if (ws.inspect > 0) { ws.inspect += dt; if (ws.inspect > 3) ws.inspect = 0; }
+    if (ws.inspect > 0) { ws.inspect += dt * SS.bal('inspectRate', 0.78); if (ws.inspect > 3) ws.inspect = 0; }
 
     if (I.firePressed) S.pressBuf = Math.max(0.13, ws.sprintOut + 0.07);      /* a tap out of a sprint must outlast the sprint-out */
     if (I.reload) S.reloadBuf = 0.2;
@@ -919,6 +1102,30 @@
     return true;
   };
 
+  /* every gun is Mk V: the kit makes the gun in hand (or else the least tuned one) faster */
+  function tuneAt() {
+    const max = bal('tune.max', 6);
+    if (ws.tune[ws.index] < max) return ws.index;
+    let low = -1;
+    for (let i = 0; i < WEAPONS.length; i++) if (ws.tune[i] < max && (low < 0 || ws.tune[i] < ws.tune[low])) low = i;
+    return low;
+  }
+  function tuneUp() {
+    const i = tuneAt();
+    if (i < 0) return false;
+    ws.tune[i]++; apply(i);
+    A.play('upgrade');
+    S.say = (WEAPONS[i].akimbo ? WEAPONS[i].full : WEAPONS[i].name) + ' tuned ' + ws.tune[i] + '/' + bal('tune.max', 6) + ': faster fire'; S.sayT = 1.2;
+    return true;
+  }
+  /* 'Try this wave again' starts a new run at the saved wave: game.js hands the marks back, this the tunes (the clock has not run yet) */
+  const kept = { wave: 0, tune: [0, 0, 0, 0, 0] };
+  SS.on('wave', (n) => {
+    if (inDuel()) return;
+    if (n > 1 && S.clock === 0 && kept.wave === n) { ws.tune = kept.tune.slice(); for (let i = 0; i < WEAPONS.length; i++) apply(i); }
+    if (n > 1 || S.clock > 0) { kept.wave = n; kept.tune = ws.tune.slice(); }
+  });
+
   /* a pickup: a reserve name or 'kit'. true when it was used */
   WP.give = function (kind) {
     if (kind === 'kit') {
@@ -926,7 +1133,7 @@
       if (WP.upgrade(ws.index)) return true;
       let low = -1;
       WEAPONS.forEach((w, i) => { if (G.wave >= w.unlock && ws.level[i] < 4 && (low < 0 || ws.level[i] < ws.level[low])) low = i; });
-      return low >= 0 && WP.upgrade(low);
+      return low >= 0 ? WP.upgrade(low) : tuneUp();
     }
     const w = WEAPONS.find((x) => x.ammo === kind);
     if (!w || ws.ammo[kind] >= w.max) return false;
@@ -935,14 +1142,18 @@
   };
   /* would give(kind) take it? changes nothing */
   WP.wants = function (kind) {
-    if (kind === 'kit') return !inDuel() && WEAPONS.some((w, i) => (i === ws.index || G.wave >= w.unlock) && ws.level[i] < 4);
+    if (kind === 'kit') return !inDuel() && (WEAPONS.some((w, i) => (i === ws.index || G.wave >= w.unlock) && ws.level[i] < 4) || tuneAt() >= 0);
     const w = WEAPONS.find((x) => x.ammo === kind);
     return !!w && ws.ammo[kind] < w.max;
   };
-  /* reserve kinds that an unlocked weapon could still use (for deciding what robots drop) */
+  /* reserve kinds that an unlocked weapon could still use (for deciding what robots drop). The ammo gun fired last counts three times:
+     what drops is mostly what the player is shooting with */
   WP.needs = function () {
     const K = SS.pickups && SS.pickups.KINDS;       // never ask for a drop the pickup module cannot make
-    return WEAPONS.filter((w) => w.ammo && G.wave >= w.unlock && ws.ammo[w.ammo] < w.max && (!K || K[w.ammo])).map((w) => w.ammo);
+    const out = WEAPONS.filter((w) => w.ammo && G.wave >= w.unlock && ws.ammo[w.ammo] < w.max && (!K || K[w.ammo])).map((w) => w.ammo);
+    const m = WEAPONS[S.main];
+    if (m && out.indexOf(m.ammo) >= 0) out.push(m.ammo, m.ammo);
+    return out;
   };
   /* called when wave n starts: hands out a newly unlocked weapon and returns it, or null */
   WP.unlock = function (n) {

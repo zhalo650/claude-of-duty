@@ -13,7 +13,8 @@
   let clock = 0, lastStart = -9, attackers = 0, nFoes = 1;
   const tmp = { x: 0, z: 0 }, mz = { x: 0, y: 0, z: 0 };
   const GRAV = 22;
-  const leadOf = () => (BAL().diffs[G.diff] || BAL().diffs.normal).lead;     /* how well shots lead a runner: 0 on Chill */
+  /* how well shots lead a runner: the difficulty's own lead, and what the late waves add (0 on Chill until wave 5) */
+  const leadOf = () => FA.leadOf;
 
   /* FAIRNESS (bots.fair.<difficulty>.<key>): survival depends on moving.
      tokens = robots that may be attacking at the same instant (+1 from wave bots.fair.lateWave);  gap = seconds between two attacks starting;
@@ -24,15 +25,41 @@
     normal: { tokens: 2, gap: 0.6,  recover: 1.35, windup: 1.15, shot: 0.72, aim: 0.12, lead: 0.5 },
     hard:   { tokens: 3, gap: 0.3,  recover: 1,    windup: 1,    shot: 0.95, aim: 0.05, lead: 1 }
   };
-  const fair = (k) => { const d = FAIR[G.diff] ? G.diff : 'normal'; return bal('bots.fair.' + d + '.' + k, FAIR[d][k]); };
-  /* may one more attack start now?  `take` claims the token */
-  const may = () => attackers < (fair('tokens') + (G.wave >= bal('bots.fair.lateWave', 7) ? 1 : 0)) * nFoes && clock - lastStart >= fair('gap') / nFoes;
+  /* PRESSURE GROWS WITH THE WAVE, on every difficulty: each number above slides in a straight line to the one here (bots.fair.<d>.late.<key>)
+     between wave bots.fair.ramp.from and bots.fair.ramp.to. Up to `from` the game is exactly as gentle as the row above.
+     leadOf = the least shot lead at the end of the ramp;  camp = how much of the camper rules below holds before the ramp begins;
+     pad = extra attackers while their target stands on the hold pad */
+  const LATE = {
+    chill:  { tokens: 3, gap: 0.75, recover: 1.35, windup: 1.15, shot: 0.75, aim: 0.09, lead: 0.5, leadOf: 0.35, camp: 0,  pad: 2 },
+    normal: { tokens: 5, gap: 0.4,  recover: 1.1,   windup: 1,    shot: 0.85, aim: 0.06, lead: 0.8, leadOf: 0.5, camp: 0.35, pad: 1 },
+    hard:   { tokens: 9, gap: 0.2,  recover: 0.85, windup: 0.9,  shot: 1.05, aim: 0.03, lead: 1,   leadOf: 0.8, camp: 0.6, pad: 2 }
+  };
+  /* worked out again only when the wave or the difficulty changes: read every tick by every robot */
+  const FA = { wave: -1, diff: '', k: 0, more: 0, camp: 0, pad: 0, leadOf: 0, tokens: 1, gap: 1, recover: 1, windup: 1, shot: 1, aim: 0, lead: 0 };
+  function refreshFair() {
+    if (FA.wave === G.wave && FA.diff === G.diff) return;
+    FA.wave = G.wave; FA.diff = G.diff;
+    const d = FAIR[G.diff] ? G.diff : 'normal', from = bal('bots.fair.ramp.from', 4), to = bal('bots.fair.ramp.to', 16);
+    const k = FA.k = clamp(((G.wave || 1) - from) / Math.max(1, to - from), 0, 1);
+    for (const key in FAIR.normal) { const a = bal('bots.fair.' + d + '.' + key, FAIR[d][key]); FA[key] = a + (bal('bots.fair.' + d + '.late.' + key, LATE[d][key]) - a) * k; }
+    FA.tokens = Math.floor(FA.tokens + 1e-6);
+    FA.leadOf = Math.max((BAL().diffs[G.diff] || BAL().diffs.normal).lead, bal('bots.fair.' + d + '.late.leadOf', LATE[d].leadOf) * k);
+    const c = bal('bots.fair.' + d + '.camp', LATE[d].camp);
+    FA.camp = c + (1 - c) * k;
+    FA.pad = Math.round(bal('bots.fair.' + d + '.pad', LATE[d].pad) + k);
+    FA.more = Math.floor(3 * k + 1e-6);
+    FA.leash = bal('bots.camp.leash', 5.5); FA.after = bal('bots.camp.after', 3); FA.grow = bal('bots.camp.grow', 5);
+  }
+  const fair = (k) => FA[k];
+  /* may one more attack start now?  `take` claims the token.  heat (0..1) = the target is camping, onPad = it stands on the hold pad */
+  let heat = 0, onPad = false;
+  const may = () => attackers < (FA.tokens + (onPad ? FA.pad : heat > 0.85 && FA.k > 0.3 ? 2 : heat > 0.5 ? 1 : 0)) * nFoes && clock - lastStart >= FA.gap * (1 - 0.35 * (onPad ? 1 : heat)) / nFoes;
   const take = () => { attackers++; lastStart = clock; };
 
   /* ---------- threats (contract 19.8): the HUD points an edge arrow at what is coming from off screen ----------
      threat(x, y, z, kind, seconds) goes out as each wind-up that can hurt THIS player begins; kind is 'shot' | 'dive' | 'charge' |
      'leap' | 'slam', and `seconds` is the wind-up plus the flight, the earliest the blow can land. */
-  const WARN = { crouch: 'leap', orb: 'shot', aim: 'shot', volley: 'shot', cannon: 'shot', divetell: 'dive', rear: 'charge', charge: 'charge', slam: 'slam', sweep: 'slam', stomp: 'slam', quake: 'slam' };
+  const WARN = { crouch: 'leap', bite: 'leap', orb: 'shot', aim: 'shot', volley: 'shot', cannon: 'shot', divetell: 'dive', rear: 'charge', charge: 'charge', slam: 'slam', sweep: 'slam', stomp: 'slam', quake: 'slam' };
   function threat(b, kind, seconds) { SS.emit('threat', b.x, b.fly ? b.y : b.y + b.def.mid, b.z, kind, seconds); }
   function warnOf(b, T, d, ctx) {
     const boss = b.type === 'boss' && b.brain, m = boss ? b.brain.act : b.mode;
@@ -47,13 +74,12 @@
     if (m === 'crouch') s += clamp(d / 12, 0.34, 0.65);
     else if (m === 'divetell') s += d / 17;
     else if (m === 'orb' || m === 'aim' || m === 'volley') s += d / ((m === 'orb' ? bal('bots.zapper.orbSpeed', 15) : m === 'aim' ? 22 : 13) * (ctx.shotMul || 1) * fair('shot') * (1 + flakGain(b, T)));
-    else if (m === 'rear') s += Math.max(0, d - b.r - 0.75) / 13;
-    else if (m === 'slam' && !boss) s += clamp((d - 2.6) / 11, 0, 0.6);
+    else if (m === 'rear') s += Math.max(0, d - b.r - 0.75) / RUSH;
     else if (m === 'cannon') s += 0.6;
     threat(b, kind, s);
   }
   /* a guest has only the host's poses: a wind-up by a robot that faces this player is taken as meant for them */
-  const GUEST = { crouch: ['leap', 0.8], orb: ['shot', 1.1], aim: ['shot', 0.8], volley: ['shot', 1], cannon: ['shot', 1.6], dive: ['dive', 1], charge: ['charge', 1.1], slam: ['slam', 0.9], sweep: ['slam', 0.9] };
+  const GUEST = { bite: ['leap', 0.5], crouch: ['leap', 0.8], orb: ['shot', 1.1], aim: ['shot', 0.8], volley: ['shot', 1], cannon: ['shot', 1.6], dive: ['dive', 1], charge: ['charge', 1.1], slam: ['slam', 0.9], sweep: ['slam', 0.9] };
   function guestWarn(b) {
     const m = b.s.mode, p = G.p;
     if (m === b.warned) return;
@@ -228,9 +254,19 @@
     scuttler: { r: 0.62, scale: 1, color: 0xff7a3d, tell: 0xffb020, scrap: [0xff5a36, 0x23263a, 0xfff06a], scrapN: 9, boom: 0.75, mid: 0.6, muzzle: [0, 0.68, 0.75], hit: [{ x: 0, y: 0.62, z: 0, r: 0.8 }] },
     zapper: { r: 0.6, scale: 1, color: 0xb07aff, tell: 0xff3d7f, scrap: [0x9b5cff, 0xe8f0ff, 0x23263a], scrapN: 12, boom: 0.95, mid: 1.4, muzzle: [0.66, 1.55, 0.95], hit: [{ x: 0, y: 1.2, z: 0, r: 0.74 }, { x: 0, y: 2.2, z: 0, r: 0.46, crit: true }] },
     drone: { r: 0.6, scale: 1, fly: true, color: 0x7fe9ff, tell: 0xff4a2a, scrap: [0xe8f0ff, 0x23263a, 0xff5a36], scrapN: 8, boom: 0.8, mid: 0, muzzle: [0, -0.3, 0.5], hit: [{ x: 0, y: -0.05, z: 0, r: 0.72 }, { x: 0, y: -0.3, z: 0.42, r: 0.24, crit: true }] },
-    bruiser: { r: 1.2, scale: 1, color: 0xff9a3d, tell: 0xff5a1a, scrap: [0x7b8499, 0xff5a36, 0x23263a, 0xffc21a], scrapN: 26, boom: 1.6, mid: 1.8, muzzle: [0, 2.2, 0.9], hit: [{ x: 0, y: 1.75, z: 0, r: 1.25 }, { x: 0, y: 2.95, z: 0.2, r: 0.54, crit: true }] },
+    bruiser: { r: 0.72, scale: 0.6, color: 0xff7a2a, tell: 0xff5a1a, scrap: [0x3c3a42, 0xff7a2a, 0x23232b, 0xf0b429], scrapN: 14, boom: 1.05, mid: 1.3, muzzle: [0, 2.2, 0.9], hit: [{ x: 0, y: 1.2, z: 0, r: 0.75 }, { x: 0, y: 1.4, z: 0.5, r: 0.36, crit: true }] },
     boss: { r: 2.3, scale: 1.85, color: 0xffc21a, tell: 0xff2a2a, scrap: [0x7b8499, 0xf0b429, 0xff5a36, 0x23263a], scrapN: 60, boom: 3, mid: 3.3, muzzle: [1.35, 2.3, 0.95], hit: [{ x: 0, y: 3.24, z: 0, r: 2.3 }, { x: 0, y: 5.4, z: 0.37, r: 1.0, crit: true }] }
   };
+  /* THE HENCHMAN (type key 'bruiser'): the Junk King's runner. Lean, fast, vicious, and thin: he annoys, he does not soak. His numbers are
+     bots.henchman.<key>; the old slow brute's row, bots.bruiser, is no longer read. No tier or wave ever gives him more than one armour. */
+  const RUSH = 16.5;
+  const HENCH = { hp: 160, armor: 1, speed: 9.6, claw: 13, charge: 22, score: 200 };
+  let henchRow = null, henchOf = null;
+  function rowOf(type) {
+    if (type !== 'bruiser') return BAL().bots[type];
+    if (!henchRow || henchOf !== BAL()) { henchOf = BAL(); henchRow = {}; for (const k in HENCH) henchRow[k] = bal('bots.henchman.' + k, HENCH[k]); }
+    return henchRow;
+  }
   const NAMES = ['scuttler', 'drone', 'zapper', 'bruiser', 'boss'];
   const PREBUILD = { scuttler: 18, drone: 16, zapper: 10, bruiser: 5, boss: 1 };
   const POOL = {}, DEFS = {}, BROKEN = {};
@@ -468,7 +504,7 @@
       try {
         const m = SS.kit.build(id);
         if (m.spec.animate) m.spec.animate(m, animState(0), 1 / 60);
-        body.model = m; body.group.add(m.group);
+        body.model = m; body.group.add(m.group); body.heavy = m.group.getObjectByName('heavy') || null;
         if (type !== 'boss') { try { rigBody(body); } catch (e) { console.warn('bot rig ' + id + ' failed: ' + e.message); } }
       } catch (e) { BROKEN[type] = true; console.warn('bot model ' + id + ' failed, using boxes: ' + e.message); }
     }
@@ -511,7 +547,7 @@
   function defFor(type, body) {
     const id = type + (body.model ? ':kit' : '');
     if (DEFS[id]) return DEFS[id];
-    const d = Object.assign({}, TYPES[type]), row = BAL().bots[type];
+    const d = Object.assign({}, TYPES[type]), row = rowOf(type);
     d.hp = row.hp; d.speed = row.speed; d.score = row.score;
     if (body.model) {
       const s = body.model.spec, an = s.anchors || {};
@@ -584,28 +620,30 @@
   }
 
   B.spawn = function (type, x, z, o) {
-    const opt = o || {}, row = BAL().bots[type], waves = BAL().waves;
+    const opt = o || {}, row = rowOf(type), waves = BAL().waves;
     /* (placed robots, the guest's mirror and the boss, who has an entrance of his own, stay where they are put) */
     if (G.mode === 'play' && type !== 'boss' && !opt.instant && !opt.id && !opt.exact) {
       const f = fairSpot(x, z, TYPES[type].r, nextId);
       if (f) { x = f.x; z = f.z; }
     }
     const body = getBody(type), def = defFor(type, body), wave = Math.max(1, G.wave || 1);
-    const tier = opt.tier !== undefined ? opt.tier : (type === 'boss' || opt.instant || G.mode !== 'play') ? 0 : rollTier(wave);
+    let tier = opt.tier !== undefined ? opt.tier : (type === 'boss' || opt.instant || G.mode !== 'play') ? 0 : rollTier(wave);
+    const thin = type === 'bruiser';
+    if (thin && tier > 1 && opt.tier === undefined) tier = 1;      /* (a stage that asks for a Heavy one gets the look and the health, not the armour) */
     const T = BAL().tiers[tier] || BAL().tiers[0], diff = BAL().diffs[G.diff] || BAL().diffs.normal;
     if (!squadOpen) { squadStamp++; squadOpen = true; }
     const b = {
       id: opt.id || nextId++, type, def, body3: body, model: body.model, group: body.group, shadow: body.shadow,
       x, z, y: def.fly ? 3.4 : 0, vx: 0, vy: 0, vz: 0, yaw: Math.random() * 6.28, r: def.r, fly: !!def.fly, dead: false,
-      tier, armor: Math.min(3, row.armor + T.armor),
-      hp: row.hp * T.hp * (opt.hpMul || 1) * (type === 'boss' ? diff.boss || 1 : 1),
+      tier, armor: thin ? Math.min(1, row.armor) : Math.min(3, row.armor + T.armor),
+      hp: row.hp * T.hp * (thin ? Math.min(opt.hpMul || 1, bal('bots.henchman.hpMulCap', 1.8)) : opt.hpMul || 1) * (type === 'boss' ? diff.boss || 1 : 1),
       dmgMul: opt.dmgMul !== undefined ? opt.dmgMul : Math.min(waves.dmgCap, 1 + waves.dmgPerWave * (wave - 1)) * T.dmg,
       speed: row.speed * T.speed * rand(0.93, 1.07),
       t: Math.random() * 10, cd: rand(0.6, 1.8), cd2: rand(2.5, 4), mode: '', mt: 0, dur: 0, stun: 0, flash: 0, hitT: 0,
       spawnT: opt.instant ? 0 : 0.8, sees: false, losT: Math.random() * 0.2, strafe: Math.random() < 0.5 ? 1 : -1, strafeT: rand(1.5, 4),
       slot: rand(-1, 1), orbit: Math.random() * 6.28, seed: Math.random(), squad: squadStamp, burst: 0, burstT: 0, pat: 0,
       ax: 0, ay: 0, az: 0, struck: false, scatterT: 0, target: null, tid: null, invuln: 0, stagger: 0, staggered: 0, staggers: 0,
-      sy: Math.sin(0), cy: 1, lastArmored: false, shove: 0.1, coreNext: 0, s: null
+      braceT: 0, counter: 0, backT: 0, pulse: false, sy: Math.sin(0), cy: 1, lastArmored: false, shove: 0.1, coreNext: 0, s: null
     };
     /* while js/king.js is missing the stand-in boss has no stagger or opening weak points: thinner plate, so a run can get past him (as tough as the old one) */
     if (type === 'boss' && !(SS.king && SS.king.update)) { b.armor = bal('bots.standinBoss.armor', 0); b.hp *= bal('bots.standinBoss.hpMul', 0.21); }
@@ -629,9 +667,17 @@
     return b;
   };
 
-  const tierScale = (b) => (b.tier === 2 ? 1.12 : 1);
+  /* THE HEAVY is told apart at a glance: a fifth larger, its whole hull burnt black, and a pair of tall furnace vents glowing on its back
+     (each model's own part 'heavy'). Plated ones keep their paint and wear bare steel plates. */
+  const HEAVY = 1.2;
+  const tierScale = (b) => (b.tier === 2 ? HEAVY : 1);
   function dress(b) {
-    if (b.model) { if (SS.kit.pose) SS.kit.pose(b.model, 'armor', b.tier ? 1 : 0); return; }
+    if (b.model) {
+      if (SS.kit.pose) SS.kit.pose(b.model, 'armor', b.tier ? 1 : 0);
+      if (b.body3.heavy) b.body3.heavy.visible = b.tier === 2;
+      if (b.type !== 'boss') { const m = b.model.mats, c = b.tier === 2 ? 0.3 : 1; for (let i = 0; i < m.length; i++) if (m[i].emissive && m[i].color) m[i].color.setRGB(c, c * 0.92, c * 0.92); }
+      return;
+    }
     const pl = b.body3.plates;
     pl.visible = b.tier > 0;
     const mat = b.tier === 2 ? MAT.plate2 : MAT.plate;
@@ -644,7 +690,7 @@
       if (k) { for (let i = 0; i < m.length; i++) if (m[i].emissive) m[i].emissive.setRGB(0.2, 0.11, 0.035); }
       else for (let i = 0; i < m.length; i++) if (m[i].emissive) {
         if (b.tier === 1) m[i].emissive.setRGB(0.03, 0.06, 0.11);
-        else if (b.tier === 2) m[i].emissive.setRGB(0.14, 0.02, 0.01);
+        else if (b.tier === 2) m[i].emissive.setRGB(0.035, 0.012, 0.004);
         else m[i].emissive.setRGB(0, 0, 0);
       }
     } else {
@@ -676,7 +722,6 @@
     let near = null, nd = 1e9;
     for (let i = 0; i < list.length; i++) {
       const o = list[i], ex = o.x - b.x, ez = o.z - b.z, along = ex * ux + ez * uz, min = o.r + b.r;
-      if (b.type === 'bruiser' && o.kind !== 'jammer') continue;      /* he goes through those: crush() */
       if (along <= 0 || along > min + 1.6 || Math.abs(ex * uz - ez * ux) > min + 0.1) continue;
       const d = ex * ex + ez * ez;
       if (d < nd) { nd = d; near = o; }
@@ -806,12 +851,11 @@
     way.x = x / l; way.z = z / l;
     return way;
   }
-  /* is a prop on the next `len` metres of this heading?  A bruiser walks through what he can crush or shove: only a jammer counts for him */
+  /* is a prop on the next `len` metres of this heading?  */
   function hindered(b, ux, uz, len) {
-    const list = solidProps(), big = b.type === 'bruiser';
+    const list = solidProps();
     for (let i = 0; i < list.length; i++) {
       const o = list[i];
-      if (big && o.kind !== 'jammer') continue;
       const ex = o.x - b.x, ez = o.z - b.z, along = ex * ux + ez * uz;
       if (along <= 0 || along > len + o.r) continue;
       if (Math.abs(ex * uz - ez * ux) < o.r + b.r * 0.9 - 0.05) return true;
@@ -837,7 +881,7 @@
     if (wide) { fx -= tmp.z * wide; fz += tmp.x * wide; const l = Math.hypot(fx, fz) || 1; fx /= l; fz /= l; }
     steer(b, fx, fz, speed, dt, accel);
   }
-  /* a bruiser does not go round crates and barrels: he stamps a crate flat and shoulders a barrel aside (one with nowhere to go goes off) */
+  /* a henchman in full charge does not go round crates and barrels: a crate bursts and a barrel is shouldered aside (one with nowhere to go goes off) */
   function crush(b) {
     const list = solidProps(), P2 = SS.props;
     for (let i = list.length - 1; i >= 0; i--) {
@@ -851,7 +895,7 @@
       o.x = b.x + ux * min; o.z = b.z + uz * min;
       W.resolveCircle(o, o.r, o.y + 0.3);
       if (o.data) o.data.wobble = 0.2;
-      if ((b.chasing || b.mode === 'rush') && Math.hypot(o.x - b.x, o.z - b.z) < min - 0.04 && o.state !== 'on' && P2.damage) P2.damage(o, o.hp + 1, o.x, o.y + 0.5, o.z);
+      if (Math.hypot(o.x - b.x, o.z - b.z) < min - 0.04 && o.state !== 'on' && P2.damage) P2.damage(o, o.hp + 1, o.x, o.y + 0.5, o.z);
     }
   }
 
@@ -922,7 +966,10 @@
   /* start a timed action: the wind-up of an attack is s.attack rising 0 -> 1 over `dur` */
   function begin(b, mode, dur) { b.mode = mode; b.mt = 0; b.dur = dur; b.struck = false; }
   function end(b, cd) { b.mode = ''; b.mt = 0; b.cd = cd * fair('recover'); }
+  /* an objective that ties the player to one spot (pad, cart): whoever keeps fighting there takes this share of every blow */
+  const tied = () => { const o = SS.stage && SS.stage.objective || G.stage && G.stage.objective; return !!o && (o.kind === 'hold' || o.kind === 'escort') && fighting(); };
   function hurt(ctx, T, dmg, fx, fz, knock) {
+    if (tied()) dmg *= bal('bots.fair.' + G.diff + '.tied', G.diff === 'chill' ? 0.35 : G.diff === 'hard' ? 0.6 : 0.4);
     if (ctx.targets && ctx.hurtTarget) ctx.hurtTarget(T.id, dmg, fx, fz, knock);
     else ctx.hurt(dmg, fx, fz, knock);
   }
@@ -1017,6 +1064,44 @@
       k.h = h; k.on = true;
     }
   }
+  /* STAYING PUT. Each target drags a point behind it on a leash of bots.camp.leash metres; while the point does not move the target is not
+     really going anywhere, however much it hops or circles on the spot. After bots.camp.after seconds that begins to count and it is whole
+     bots.camp.grow seconds later; running on wears it off in about a second. campOf = 0..1, already scaled by the wave (FA.camp). */
+  const camps = new Map();
+  function trackCamp(list, dt) {
+    const leash = FA.leash;
+    for (let i = 0, n = list && list.length ? list.length : 1; i < n; i++) {
+      const T = list && list.length ? list[i] : solo;
+      let c = camps.get(T.id);
+      if (!c) camps.set(T.id, (c = { x: T.x, z: T.z, mx: T.x, mz: T.z, t: 0, k: 0 }));
+      const dx = T.x - c.x, dz = T.z - c.z, d = Math.hypot(dx, dz);
+      if (d > leash) { c.x += dx * (1 - leash / d); c.z += dz * (1 - leash / d); c.t = d > leash + 8 ? 0 : Math.max(0, c.t - 7 * dt); } else c.t = Math.min(12, c.t + dt);
+      const m = Math.min(1, dt / 0.9); c.mx += (T.x - c.mx) * m; c.mz += (T.z - c.mz) * m;      /* where it has been on average */
+      c.k = clamp((c.t - FA.after) / FA.grow, 0, 1) * FA.camp;
+    }
+  }
+  /* somebody who keeps hitting robots is fighting, not camping: a hit within the last bots.camp.fight seconds switches the camper rules
+     and the pad's extra attackers off */
+  let foughtAt = -99;
+  SS.on('hit', () => { foughtAt = clock; });
+  const fighting = () => clock - foughtAt < 4 && clock >= foughtAt;
+  const campOf = (T) => { if (fighting()) return 0; const c = camps.get(T.id); return c ? c.k : 0; };
+  B.campOf = (id) => { const c = camps.get(id || 0); return c ? c.k : 0; };       /* test hook */
+
+  /* THE HOLD PAD (stage.js's objective 'hold'): the circle, or null while there is none.  Looked for four times a second */
+  const pad = { on: false, x: 0, z: 0, y: 0, r: 5, t: 0 };
+  function findPad(dt) {
+    if ((pad.t -= dt) > 0) return;
+    pad.t = 0.25; pad.on = false;
+    const ob = G.stage && G.stage.objective, P2 = SS.props;
+    if (G.mode !== 'play' || !ob || ob.kind !== 'hold' || !P2) return;
+    const l = P2.floor || P2.list;
+    for (let i = 0; l && i < l.length; i++) if (l[i].kind === 'holdpad' && l[i].state !== 'dead') { pad.on = true; pad.x = l[i].x; pad.y = l[i].y || 0; pad.z = l[i].z; pad.r = l[i].r > 1.5 ? l[i].r : 5; return; }
+  }
+  const inPad = (q, slack) => pad.on && Math.hypot(q.x - pad.x, q.z - pad.z) <= pad.r + (slack || 0) && q.y < pad.y + 3.5;
+  /* how many living ground robots stand in a circle (for the stage's pad rules) */
+  B.countIn = function (x, z, r) { let n = 0; for (let i = 0; i < B.list.length; i++) { const b = B.list[i]; if (!b.dead && !b.fly && b.spawnT <= 0 && Math.hypot(b.x - x, b.z - z) <= r) n++; } return n; };
+
   const at = { x: 0, z: 0 };
   function along(T, w, t) {          /* where T is in t seconds if it goes on turning at w */
     const vx = T.vx || 0, vz = T.vz || 0;
@@ -1078,7 +1163,8 @@
     speed *= (ctx.shotMul || 1) * fair('shot');
     lead *= fair('lead');
     const e = exposedOf(T);
-    const moving = clamp(Math.hypot(T.vx || 0, T.vz || 0) / bal('bots.fair.aimSpeed', 8), 0, 1);
+    const camp = campOf(T);                                           /* hopping about on one spot is not moving: it is aimed at as if it stood */
+    const moving = clamp(Math.hypot(T.vx || 0, T.vz || 0) / bal('bots.fair.aimSpeed', 8), 0, 1) * (1 - 0.85 * camp);
     const roll = rand(-1, 1);
     const pl = localT(T) && G.p && !G.p.grounded ? G.p : null;
     const rope = pl && roped(b, T);
@@ -1120,6 +1206,10 @@
     } else if (lead) {
       let t = 0;
       for (let k = 0; k < 2; k++) t = Math.hypot(tx - mz.x, tz - mz.z) / speed, tx = T.x + T.vx * t * lead, tz = T.z + T.vz * t * lead;
+    }
+    if (camp > 0 && !rope) {                          /* and the shot goes to the middle of where it has been, not to where one hop points */
+      const c = camps.get(T.id), k = 0.55 * camp;
+      tx += ((c.mx + T.x) * 0.5 - tx) * k; tz += ((c.mz + T.z) * 0.5 - tz) * k;
     }
     if (spread) { const a = Math.atan2(tx - mz.x, tz - mz.z) + spread, d = Math.hypot(tx - mz.x, tz - mz.z); tx = mz.x + Math.sin(a) * d; tz = mz.z + Math.cos(a) * d; }
     B.fireShot(mz.x, mz.y, mz.z, tx, ty + (T.low ? 0.6 : 1.15), tz, speed, dmg, big, orange, flak);
@@ -1171,10 +1261,12 @@
         if (b.mt >= b.dur) {
           /* aim a little ahead of the runner, then commit: the flight cannot turn.  It is aimed to arrive a body's length short of the
              target at CHEST height, so the bite is in the middle of the view and never under the gun */
-          const lead = 0.25 + 0.4 * leadOf(), air = clamp(d / 12, 0.34, 0.65);
+          const lead = Math.max(0.25 + 0.4 * leadOf(), 0.7 * heat), air = clamp(d / 12, 0.34, 0.65);
           const gx = T.x + T.vx * air * lead, gz = T.z + T.vz * air * lead, len = Math.hypot(gx - b.x, gz - b.z) || 1, far = clamp(len - b.r - 0.45, 0.5, 9);
           b.vx = (gx - b.x) / len * far / air; b.vz = (gz - b.z) / len * far / air;
-          b.vy = (clamp(T.y + bal('bots.scuttler.chest', 0.8) - b.y, -2.4, 3.4) + 0.5 * GRAV * air * air) / air;
+          let ty = T.y;
+          if (heat > 0.3 && localT(T) && G.p && !G.p.grounded) ty = heightIn(G.p, T, air, gx, gz);      /* a camper's jump is met where it will be */
+          b.vy = (clamp(ty + bal('bots.scuttler.chest', 0.8) - b.y, -2.4, 3.4) + 0.5 * GRAV * air * air) / air;
           begin(b, 'leap', air); say(b, T, 'bot_leap');
         }
       } else if (b.mode === 'leap') {
@@ -1185,14 +1277,26 @@
           b.vx = -dx / d * 6.5; b.vz = -dz / d * 6.5; b.vy = Math.max(b.vy, 3);        /* springs off, back into sight */
         }
         if (b.mt > 0.15 && b.vy === 0) { b.vx *= 0.3; b.vz *= 0.3; end(b, rand(1.2, 1.9) / ctx.rateMul); }
+      } else if (b.mode === 'bite') {
+        /* the answer to a punch: it squares up where it stands (the crouch's glint, a snap of the jaws), then lunges half a metre */
+        steer(b, 0, 0, 0, dt, 14); face(b, T.x, T.z, dt, b.mt < b.dur - 0.12 ? 12 : 0);
+        b.s.attack = Math.min(1, b.mt / b.dur);
+        if (!b.struck && b.mt >= b.dur) {
+          b.struck = true; say(b, T, 'bot_bite'); b.vx = b.sy * 9; b.vz = b.cy * 9;
+          if (d < bal('bots.counter.reach', 2.5) && dy < 1.7 && dy > -1.5 && dx * b.sy + dz * b.cy > 0) {
+            hurt(ctx, T, row.bite * b.dmgMul, b.x, b.z, 4);
+            F.sparks(b.x + dx / d * 0.55, b.y + 0.75, b.z + dz / d * 0.55, 8, 0xfff06a, 5, 0.25);
+          }
+        }
+        if (b.mt >= b.dur + 0.18) { end(b, rand(0.6, 1) / ctx.rateMul); b.vx = -b.sy * 5.5; b.vz = -b.cy * 5.5; b.vy = 4; b.hopT = 0.35; }
       } else {
         b.s.attack = 0;
         const hopping = b.hopT > 0;
         if (hopping) { /* a back-hop keeps its speed */ }
         else if (d > 4.6 || !b.sees || dy > 2.6 || dy < -2.6) {
           /* far out each one swings wide to its own side; all of them weave */
-          const wide = clamp((d - 5) / 8, 0, 1) * b.slot * 1.1 + (d > 3.2 ? Math.sin(b.t * 5.5 + b.seed * 9) * 0.6 : 0);
-          chase(b, T, dt, b.speed * ctx.speedMul, 6, wide);
+          const wide = onPad ? 0 : clamp((d - 5) / 8, 0, 1) * b.slot * 1.1 + (d > 3.2 ? Math.sin(b.t * 5.5 + b.seed * 9) * 0.6 : 0);
+          chase(b, T, dt, b.speed * ctx.speedMul * (onPad && d > 5 ? 1.25 : 1), 6, wide);
         } else if (d > 2.9) {                       /* at pouncing distance: it circles in front, waiting its turn */
           const inw = clamp((d - 3.3) * 0.7, -0.5, 0.9);
           steer(b, -dz / d * b.strafe + dx / d * inw, dx / d * b.strafe + dz / d * inw, b.speed * 0.45 * ctx.speedMul, dt, 7);
@@ -1201,7 +1305,7 @@
         face(b, T.x, T.z, dt, 9);
         if (ctx.attack && ground && !hopping && b.cd <= 0 && b.sees && dy < 2.6 && dy > -2.6 && d < 7.5) {
           if (d >= 2.5 || b.hops >= 2) {
-            if (busy.leap < 1 + (nScut / 5 | 0) && may()) { take(); busy.leap++; b.hops = 0; begin(b, 'crouch', Math.max(0.4, 0.4 * fair('windup'))); say(b, T, 'bot_alert'); say(b, T, 'bot_windup', 0.5); }
+            if (busy.leap < 1 + (nScut / 5 | 0) + FA.more + (onPad ? 1 : 0) && may()) { take(); busy.leap++; b.hops = 0; begin(b, 'crouch', Math.max(0.4, 0.4 * fair('windup'))); say(b, T, 'bot_alert'); say(b, T, 'bot_windup', 0.5); }
           } else {                                  /* under the player's nose: spring back first, then crouch where it can be seen */
             b.vx = -dx / d * 6.5; b.vz = -dz / d * 6.5; b.vy = 5; b.hopT = 0.45; b.hops = (b.hops || 0) + 1; say(b, T, 'bot_leap', 0.5);
           }
@@ -1217,17 +1321,29 @@
       if (b.mode === 'orb') {
         steer(b, 0, 0, 0, dt, 10); face(b, T.x, T.z, dt, 5);
         b.s.charge = b.s.attack = Math.min(1, b.mt / b.dur);
-        if (b.mt >= b.dur) { shootAt(b, T, ctx, bal('bots.zapper.orbSpeed', 15), BAL().bots.zapper.orb * b.dmgMul, leadOf() ? clamp(0.35 + leadOf(), 0, 1) : 0, 0, true); end(b, rand(2.8, 4) / ctx.rateMul); }
+        if (b.pulse) {
+          /* the answer to a punch: the charge goes off round its own feet. The ring on the floor is the reach: step out of it */
+          if (b.mt >= b.dur) {
+            const R3 = bal('bots.counter.pulse', 3.2);
+            b.pulse = false; say(b, T, 'zap'); say(b, T, 'bot_shot');
+            F.ring(b.x, b.y + 0.12, b.z, 0xe0b8ff, 0.5, R3, 0.18); F.sparks(b.x, b.y + 1, b.z, 16, 0xe0b8ff, 9, 0.3);
+            if (d < R3 && Math.abs(T.y - b.y) < 2.2) hurt(ctx, T, bal('bots.counter.pulseDmg', 12) * b.dmgMul, b.x, b.z, 9);
+            end(b, rand(1.2, 1.8) / ctx.rateMul); b.backT = 1;
+          }
+        } else if (b.mt >= b.dur) { shootAt(b, T, ctx, bal('bots.zapper.orbSpeed', 15), BAL().bots.zapper.orb * b.dmgMul, leadOf() ? clamp(0.35 + leadOf(), 0, 1) : 0, 0, true); end(b, rand(2.8, 4) / ctx.rateMul); }
       } else {
         b.s.charge = b.s.attack = 0;
         /* (a barrel right in front of it is also a reason to move up and round) */
-        if (!b.sees || d > 18 || (b.called && d > 12) || b.navT > 0 || (d > 8 && hindered(b, dx / d, dz / d, 2.5))) chase(b, T, dt, b.speed * ctx.speedMul, 6);
+        if (b.backT > 0) b.backT -= dt;
+        if (onPad && !(b.backT > 0) && (!b.sees || d > 6.5 || !inPad(b, -0.6))) chase(b, T, dt, b.speed * 1.7 * ctx.speedMul, 6);      /* onto the pad, and shoots at the holder from inside */
+        else if (onPad && !(b.backT > 0) && d > 3) steer(b, -dz / d * b.strafe, dx / d * b.strafe, b.speed * 0.5 * ctx.speedMul, dt);
+        else if (!b.sees || d > 18 || (b.called && d > 12) || b.navT > 0 || (d > 8 && hindered(b, dx / d, dz / d, 2.5))) chase(b, T, dt, b.speed * ctx.speedMul, 6);
         else if (d < 8) {
           const side = b.strafe * 0.7, rx = -dx / d - dz / d * side, rz = -dz / d + dx / d * side;
           steer(b, rx, rz, b.speed * 0.9 * ctx.speedMul, dt);
         } else steer(b, -dz / d * b.strafe, dx / d * b.strafe, b.speed * 0.6 * ctx.speedMul, dt);
         face(b, T.x, T.z, dt, 6);
-        if (ctx.attack && b.sees && d < 28 && b.cd <= 0 && busy.orb < 1 + (nZap / 3 | 0) && may()) { take(); busy.orb++; begin(b, 'orb', 0.9 * fair('windup')); b.windAt = clock; say(b, T, 'bot_charge'); }
+        if (ctx.attack && b.sees && d < 28 && b.cd <= 0 && busy.orb < 1 + (nZap / 3 | 0) + FA.more && may()) { take(); busy.orb++; begin(b, 'orb', 0.9 * fair('windup')); b.windAt = clock; say(b, T, 'bot_charge'); }
       }
       if (b.body3.legs) { const sw = Math.sin(b.t * 9) * 0.22 * Math.min(1, Math.hypot(b.vx, b.vz) / 2); b.body3.legs[0].position.z = sw; b.body3.legs[1].position.z = -sw; }
     },
@@ -1261,7 +1377,7 @@
         }
         if (b.mt >= b.dur) { end(b, rand(1.5, 2.5)); b.cd2 = rand(5, 9); b.scatterT = 0.5; b.ax = b.vx * 0.04; b.az = b.vz * 0.04; }
       } else {
-        const want = 7.5 + b.seed * 4;
+        const want = onPad ? 5 + b.seed * 2.5 : 7.5 + b.seed * 4;
         if (b.scatterT > 0) { b.scatterT -= dt; steer(b, b.ax, b.az, sp * 1.5, dt, 7); wantY += 1.2; }
         else {
           if ((b.strafeT -= dt) <= 0) { b.strafe = -b.strafe; b.strafeT = rand(2, 5); }
@@ -1284,8 +1400,8 @@
           b.s.attack = 0;
           if (ctx.attack && b.sees && d < 24 && b.cd <= 0) {
             if (!may()) { /* waits its turn */ }
-            else if (b.cd2 <= 0 && d < 15 && busy.dive < 1 + (nDrone / 7 | 0)) { take(); busy.dive++; begin(b, 'divetell', 0.7 * fair('windup')); say(b, T, 'bot_dive', 0.7); say(b, T, 'bot_alert'); }
-            else if (busy.strafe < 1 + (nDrone / 4 | 0)) { take(); busy.strafe++; begin(b, 'aim', 0.45 * fair('windup')); b.windAt = clock; say(b, T, 'bot_charge', 0.4); }
+            else if (b.cd2 <= 0 && d < 15 && busy.dive < 1 + (nDrone / 7 | 0) + (FA.more >> 1)) { take(); busy.dive++; begin(b, 'divetell', 0.7 * fair('windup')); say(b, T, 'bot_dive', 0.7); say(b, T, 'bot_alert'); }
+            else if (busy.strafe < 1 + (nDrone / 4 | 0) + FA.more) { take(); busy.strafe++; begin(b, 'aim', 0.45 * fair('windup')); b.windAt = clock; say(b, T, 'bot_charge', 0.4); }
           }
         }
       }
@@ -1299,61 +1415,71 @@
       b.group.rotation.x = b.mode === 'dive' ? clamp(-b.ay * 1.1, -0.2, 0.9) : b.mode === 'divetell' ? -0.35 * b.s.attack : clamp((b.vx * b.sy + b.vz * b.cy) * 0.03, -0.3, 0.3);
     },
 
-    /* bruisers walk you down, slam (with a ring to jump) and charge in a straight line (step aside and they hit the wall) */
+    /* THE HENCHMAN ('bruiser'). Quick on his feet: he comes in on a weave, circles at five or six metres with sudden side steps, then drops
+       low, his chest cage springs open on the furnace cell (the weak point, straight at you), and he goes: a shoulder tackle along a line that is
+       fixed a fifth of a second before. A hit throws you and he backs out at once; a miss leaves him skidding with the cage still open; a
+       wall knocks him silly. In reach of his arm he rakes instead. Modes: '' | slam (the rake) | rear (the crouch) | rush (the tackle). */
     bruiser(b, dt, ctx, T, dx, dz, d) {
-      const row = BAL().bots.bruiser;
+      const row = rowOf('bruiser'), dy = T.y - b.y, sp = b.speed * ctx.speedMul;
       b.cd -= dt; b.cd2 -= dt;
-      let up = 0;
       if (b.mode === 'slam') {
-        steer(b, 0, 0, 0, dt, 10); face(b, T.x, T.z, dt, b.mt < b.dur - 0.25 ? 3 : 0);
-        b.s.attack = Math.min(1, b.mt / b.dur); up = b.struck ? 0 : Math.sin(b.s.attack * Math.PI * 0.5);
+        const go = b.mt < b.dur && d > 1.7 ? 0.6 : 0;
+        steer(b, dx / d * go, dz / d * go, sp, dt, 10); face(b, T.x, T.z, dt, b.mt < b.dur - 0.1 ? 11 : 0);
+        b.s.attack = Math.min(1, b.mt / b.dur);
         if (!b.struck && b.mt >= b.dur) {
-          b.struck = true;
-          local(b, 0, 0, 1.4, mz);
-          say(b, T, 'slam'); ctx.shake(d < 12 ? 0.35 : 0.1);
-          F.sparks(mz.x, b.y + 0.4, mz.z, 14, 0xffd27a, 9, 0.4);
-          if (Math.hypot(T.x - mz.x, T.z - mz.z) < 2.6 && T.y - b.y < 2.6) { hurt(ctx, T, row.slam * b.dmgMul, b.x, b.z, 9); b.ringSkip = T.id; } else b.ringSkip = undefined;
-          shockRing(mz.x, b.y, mz.z, 9, 11, row.ring * b.dmgMul);
-          const g = B.rings.find(isOn);
-          if (g && b.ringSkip !== undefined) g.hit.push(b.ringSkip);
+          b.struck = true; say(b, T, 'bot_bite'); say(b, T, 'melee_swing', 0.7);
+          if (d < 2.7 && dy < 2 && dy > -2 && dx * b.sy + dz * b.cy > 0) { hurt(ctx, T, row.claw * b.dmgMul, b.x, b.z, 7); ctx.shake(0.2); F.sparks(b.x + dx / d * 0.9, b.y + 1.3, b.z + dz / d * 0.9, 9, 0xffc060, 7, 0.3); }
         }
-        if (b.mt >= b.dur + 0.55) end(b, rand(1.2, 1.9) / ctx.rateMul);
-      } else if (b.mode === 'volley') {
-        steer(b, 0, 0, 0, dt, 8); face(b, T.x, T.z, dt, 6);
-        b.s.attack = 0; b.s.charge = Math.min(1, b.mt / b.dur);
-        if (b.mt >= b.dur) { for (let i = -1; i <= 1; i++) shootAt(b, T, ctx, 13, 9 * b.dmgMul, 0.3 * leadOf(), i * 0.16, false, false); end(b, 3.4 / ctx.rateMul); }
+        if (b.mt >= b.dur + 0.22) { end(b, rand(0.5, 0.9) / ctx.rateMul); b.backT = rand(0.7, 1.1); }
       } else if (b.mode === 'rear') {
-        steer(b, 0, 0, 0, dt, 10);
-        b.s.attack = 0; b.s.charge = Math.min(1, b.mt / b.dur);      /* charge, not attack: the fists stay down */
-        /* the line is fixed a quarter second before he goes: that is the side-step */
-        const lead = exposedOf(T) * goalLead() * Math.min(1, 0.28 + d / 13);        /* 0 for feet on the ground */
-        if (b.mt < b.dur - 0.28) { face(b, T.x + T.vx * lead, T.z + T.vz * lead, dt, 6); b.ax = Math.sin(b.yaw); b.az = Math.cos(b.yaw); }
-        if ((b.burstT -= dt) <= 0) { b.burstT = 0.12; const n = Math.min(14, d + 3); F.tracer(b.x + b.ax * 1.4, b.y + 0.12, b.z + b.az * 1.4, b.x + b.ax * n, b.y + 0.12, b.z + b.az * n, 0xff5a1a, 0.55, 0.14); F.sparks(b.x - b.ax, b.y + 0.15, b.z - b.az, 3, 0xffc060, 4, 0.3); }
-        if (b.mt >= b.dur) { begin(b, 'rush', Math.min(1.5, (d + 5) / 13)); say(b, T, 'bot_leap'); }
+        steer(b, 0, 0, 0, dt, 12);
+        b.s.attack = 0; b.s.charge = Math.min(0.98, b.mt / b.dur);
+        const lead = Math.max(exposedOf(T) * goalLead(), 0.5 * leadOf()) * Math.min(1, 0.2 + d / RUSH);
+        if (b.mt < b.dur - 0.2) { face(b, T.x + T.vx * lead, T.z + T.vz * lead, dt, 10); b.ax = Math.sin(b.yaw); b.az = Math.cos(b.yaw); }
+        if ((b.burstT -= dt) <= 0) { b.burstT = 0.1; const n = clamp(d - 1.8, 1.5, 9); F.tracer(b.x + b.ax, b.y + 0.1, b.z + b.az, b.x + b.ax * n, b.y + 0.1, b.z + b.az * n, 0xff5a1a, 0.4, 0.12); F.sparks(b.x - b.ax * 0.6, b.y + 0.1, b.z - b.az * 0.6, 2, 0xffc060, 4, 0.25); }
+        if (b.mt >= b.dur) {
+          begin(b, 'rush', clamp((d + 3) / RUSH, 0.3, 0.95)); say(b, T, 'bot_leap');
+          if (dy > 0.7) { const t = Math.max(0.3, d / RUSH); b.vy = (Math.min(3, dy + 0.3) + 0.5 * GRAV * t * t) / t; }      /* up onto a box after them */
+        }
       } else if (b.mode === 'rush') {
         b.s.attack = 0; b.s.charge = 1;
-        b.vx = b.ax * 13; b.vz = b.az * 13;
-        if (!b.struck && d < b.r + 0.75 && Math.abs(T.y - b.y) < 2.4) { b.struck = true; hurt(ctx, T, row.charge * b.dmgMul, b.x - b.ax * 2, b.z - b.az * 2, 13); ctx.shake(0.4); say(b, T, 'slam'); }
-        if (b.mt > 0.15 && b.blocked) {            /* into a wall: dazed, a free window */
-          b.stun = 1.8; say(b, T, 'slam'); F.sparks(b.x + b.ax * 1.2, b.y + 1.5, b.z + b.az * 1.2, 20, 0xffd27a, 8, 0.45); F.ring(b.x, b.y + 0.1, b.z, 0xffd27a, 1, 4, 0.3);
-          b.vx = -b.ax * 2; b.vz = -b.az * 2; end(b, 2.2); b.cd2 = rand(6, 9);
-        } else if (b.mt >= b.dur) { b.vx *= 0.3; b.vz *= 0.3; end(b, 1.2); b.cd2 = rand(5, 8) / ctx.rateMul; }
+        b.vx = b.ax * RUSH; b.vz = b.az * RUSH;
+        if (!b.struck && d < b.r + 0.8 && dy < 2 && dy > -2) {
+          b.struck = true; hurt(ctx, T, row.charge * b.dmgMul, b.x - b.ax * 2, b.z - b.az * 2, 14); ctx.shake(0.45); say(b, T, 'slam', 0.8);
+          F.sparks(b.x + dx / d * 0.7, b.y + 1.3, b.z + dz / d * 0.7, 14, 0xffc060, 8, 0.35);
+          b.vx = -b.ax * 5; b.vz = -b.az * 5; end(b, rand(0.9, 1.5) / ctx.rateMul); b.cd2 = rand(1.6, 2.6) / ctx.rateMul; b.backT = rand(1, 1.5);
+        } else if (b.mt > 0.1 && b.blocked) {             /* into a wall: silly for a moment, the cage hanging open */
+          b.vx = -b.ax * 3; b.vz = -b.az * 3; end(b, 0.8); b.cd2 = rand(1.5, 2.5); b.stun = 1.2;
+          say(b, T, 'slam', 0.8); F.sparks(b.x + b.ax * 0.7, b.y + 1.2, b.z + b.az * 0.7, 16, 0xffd27a, 8, 0.4); F.ring(b.x, b.y + 0.1, b.z, 0xffd27a, 0.6, 2.6, 0.25);
+        } else if (b.mt >= b.dur) { end(b, 0.6); b.cd2 = rand(1.4, 2.4) / ctx.rateMul; b.stun = 0.55; b.skid = true; }       /* missed: skids to a stop, open */
       } else {
         b.s.attack = b.s.charge = 0;
-        if (d > 2.6) chase(b, T, dt, b.speed * ctx.speedMul * (b.called ? 1.5 : 1), 4);
-        else steer(b, 0, 0, 0, dt, 6);
-        face(b, b.x + b.vx + dx / d, b.z + b.vz + dz / d, dt, 4);
-        if (ctx.attack && b.cd <= 0 && may()) {
-          if (d < 4.6 && Math.abs(T.y - b.y) < 3) { take(); begin(b, 'slam', 0.8 * fair('windup')); say(b, T, 'bot_windup'); }
-          else if (b.cd2 <= 0 && b.sees && d > 6 && d < 19 && T.y - b.y < 0.8 && busy.charge < 1) { take(); busy.charge++; begin(b, 'rear', 0.95 * fair('windup')); b.burstT = 0; say(b, T, 'bot_windup', 1.2); }
-          else if (b.sees && d >= 4.6 && d < 20 && (ctx.wave >= 7 || T.y - b.y > 1.5)) { take(); begin(b, 'volley', 0.65 * fair('windup')); say(b, T, 'bot_charge'); }
+        if (b.backT > 0) {                                 /* out again, still facing you, a step to one side */
+          b.backT -= dt;
+          if (b.blocked) b.strafe = -b.strafe;
+          steer(b, -dx / d * 0.85 - dz / d * b.strafe * 0.6, -dz / d * 0.85 + dx / d * b.strafe * 0.6, sp, dt, 8);
+          face(b, T.x, T.z, dt, 9);
+          if (d > 9) b.backT = 0;
+        } else {
+          /* the side step: every half second or so a hard cut to the other side */
+          if ((b.strafeT -= dt) <= 0 || (b.blocked && b.strafeT < 0.4)) { b.strafe = -b.strafe; b.strafeT = rand(0.38, 0.95); b.dart = 0.24; }
+          if (b.dart > 0) b.dart -= dt;
+          const cut = b.dart > 0 ? 1.7 : 0.55;
+          if (d > 8 || !b.sees || dy > 2.8) { chase(b, T, dt, sp * (b.called ? 1.2 : 1), 9, d > 5 ? b.strafe * cut * 0.6 : 0); face(b, b.x + b.vx + dx / d * 3, b.z + b.vz + dz / d * 3, dt, 9); }
+          else {
+            const inw = clamp((d - (onPad ? 3.5 : 5)) * 0.5, -1, 1);
+            let gx = dx / d * inw - dz / d * b.strafe * cut, gz = dz / d * inw + dx / d * b.strafe * cut;
+            const l = Math.max(1, Math.hypot(gx, gz));
+            steer(b, gx / l, gz / l, sp * (b.dart > 0 ? 1.1 : 0.8), dt, b.dart > 0 ? 14 : 7);
+            face(b, T.x, T.z, dt, 9);
+          }
+        }
+        if (ctx.attack && b.cd <= 0 && !(b.backT > 0)) {
+          if (d < 2.7 && dy < 2 && dy > -2) { if (may()) { take(); begin(b, 'slam', Math.max(0.36, 0.38 * fair('windup'))); say(b, T, 'bot_windup', 0.8); } }
+          else if (b.cd2 <= 0 && b.sees && d > 3 && d < 11 && dy < 2.8 && dy > -3 && busy.charge < 1 + FA.more + (onPad ? 1 : 0) && may()) { take(); busy.charge++; begin(b, 'rear', Math.max(0.5, 0.55 * fair('windup'))); b.burstT = 0; b.ax = b.sy; b.az = b.cy; say(b, T, 'bot_windup', 1.2); say(b, T, 'bot_alert', 0.7); }
         }
       }
-      if (b.body3.arms) {
-        for (const a of b.body3.arms) { a.position.y = 1.35 + up * 1.3; a.position.z = 0.15 + up * 0.5; }
-        const sw = Math.sin(b.t * 5) * 0.25 * Math.min(1, Math.hypot(b.vx, b.vz));
-        b.body3.legs[0].position.z = sw; b.body3.legs[1].position.z = -sw;
-      }
+      if (b.body3.legs) { const sw = Math.sin(b.t * 14) * 0.3 * Math.min(1, Math.hypot(b.vx, b.vz) / 3); b.body3.legs[0].position.z = sw; b.body3.legs[1].position.z = -sw; }
     },
 
     /* the stand-in Junk King, only while js/king.js is missing: walk, slam, volleys, a ring of shot, scuttlers */
@@ -1394,17 +1520,84 @@
   };
   const isOn = (g) => g.on && g.r <= 0.8;
 
-  /* a punch or a heavy hit: the attack is broken off and the robot reels along (dx, dz) */
+  /* a heavy hit: the attack is broken off and the robot reels along (dx, dz) */
+  function reel(b, seconds, dx, dz) {
+    if (b.type === 'bruiser' && b.mode === 'rush') return;         /* nothing but his open core stops a tackle */
+    b.stun = Math.max(b.stun, (seconds || 0.4) * (b.type === 'drone' ? 1.2 : 1));
+    b.mode = ''; b.mt = 0; b.burst = 0; b.pulse = false; b.s.attack = b.s.charge = 0; b.cd = Math.max(b.cd, 0.7);
+    b.vx = (dx || 0) * 7; b.vz = (dz || 0) * 7;
+    b.hitT = 1; b.hitNew = true; b.s.hit = 1;
+  }
+  /* a punch (or a blast). THE PUNCH LOCK IS GONE: the first one breaks the attack and rocks the robot as it always did; for bots.counter.brace
+     seconds after it the robot is braced: punches still hurt but neither push it about nor break what it is doing, and as soon as it has its
+     feet under it again it ANSWERS (counter() below), whoever else is attacking. */
   B.stagger = function (b, seconds, dx, dz) {
     if (!b || b.dead) return;
     if (b.type === 'boss') { if (SS.king && SS.king.stagger) SS.king.stagger(b, seconds, dx, dz); return; }
-    const k = b.type === 'bruiser' ? 0.45 : b.type === 'drone' ? 1.2 : 1;
-    if (b.type === 'bruiser' && b.mode === 'rush') return;         /* nothing stops a charge */
-    b.stun = Math.max(b.stun, (seconds || 0.4) * k);
-    b.mode = ''; b.mt = 0; b.burst = 0; b.s.attack = b.s.charge = 0; b.cd = Math.max(b.cd, 0.7);
-    const push = b.type === 'bruiser' ? 2.5 : 7;
-    b.vx = (dx || 0) * push; b.vz = (dz || 0) * push;
-    b.hitT = 1; b.hitNew = true; b.s.hit = 1;
+    if (b.braceT > 0) {
+      if (b.mode !== 'rush' && b.mode !== 'dive' && b.mode !== 'leap') { b.vx = (dx || 0) * 1.5; b.vz = (dz || 0) * 1.5; }
+      b.hitT = Math.max(b.hitT, 0.6); b.hitNew = true; b.s.hit = b.hitT;
+      if (!b.counter && b.mode === '' && b.stun <= 0) b.counter = 1;
+      return;
+    }
+    reel(b, seconds, dx, dz);
+    b.braceT = b.stun + bal('bots.counter.brace', 2.4); b.counter = 1;
+  };
+  /* the quick answer at arm's length, always announced: a crouch, a glow and a sound for four tenths of a second or more */
+  function counter(b, T, d, ctx) {
+    b.counter = 0;
+    if (!ctx.attack || d > 7 || (!b.sees && d > 3)) return;
+    const w = clamp(bal('bots.counter.windup', 0.4) * fair('windup'), 0.36, 0.46);
+    b.cd = 0;
+    if (b.type === 'scuttler') begin(b, d < 2.8 && Math.abs(T.y - b.y) < 1.8 ? 'bite' : 'crouch', w);
+    else if (b.type === 'zapper') {
+      begin(b, 'orb', w + 0.05); b.windAt = clock; b.pulse = d < 5;
+      if (b.pulse) F.ring(b.x, b.y + 0.1, b.z, 0xc64bff, bal('bots.counter.pulse', 3.2), bal('bots.counter.pulse', 3.2) * 0.9, w + 0.05);
+    } else if (b.type === 'drone') begin(b, 'divetell', w);
+    else if (b.type === 'bruiser') { b.backT = 0; if (d < 2.9) begin(b, 'slam', w); else { begin(b, 'rear', w + 0.1); b.burstT = 0; b.ax = b.sy; b.az = b.cy; } }
+    else return;
+    take(); say(b, T, 'bot_alert'); say(b, T, 'bot_windup', 0.6);
+  }
+  /* wading into a crowd: each punch that lands calls in an idle robot from close by as well, already braced.  (A punch or two on a lone robot costs nothing, as before) */
+  if (SS.on) SS.on('melee', (hit, info) => {
+    if (!hit || !info || info.kind !== 'robot' || G.mode !== 'play' || guest() || (SS.duel && SS.duel.active)) return;
+    const p = G.p, reach = bal('bots.counter.call', 7);
+    /* not the nearest one, which is the next to be hit, but the one behind it; in a crowd of four or more, two come */
+    let a = null, c = null, e = null, ad = reach, cd = reach, ed = reach, crowd = 0;
+    for (let i = 0; i < B.list.length; i++) {
+      const o = B.list[i];
+      if (o === info.bot || o.dead || o.type === 'boss' || o.spawnT > 0) continue;
+      const q = Math.hypot(o.x - p.x, o.z - p.z);
+      if (q < 5) crowd++;
+      if (o.stun > 0 || o.mode !== '' || o.counter || q >= ed) continue;
+      if (q < ad) { e = c; ed = cd; c = a; cd = ad; a = o; ad = q; } else if (q < cd) { e = c; ed = cd; c = o; cd = q; } else { e = o; ed = q; }
+    }
+    call(c || a);
+    if (c && (crowd >= 4 || FA.k >= 0.5)) call(e || a);
+  });
+  function call(o) { if (o) { o.counter = 1; o.braceT = Math.max(o.braceT, bal('bots.counter.callBrace', 1.5)); } }      /* it is coming, and one fist will not stop it */
+
+  /* THE KING'S HENCHMEN: up to n of them at his sides, now (js/king.js calls it; bots.henchman.max live at once). Returns those that came. */
+  B.henchmen = function (boss, n) {
+    const out = [];
+    if (!boss || boss.dead || guest()) return out;
+    let live = 0;
+    for (let i = 0; i < B.list.length; i++) if (!B.list[i].dead && B.list[i].type === 'bruiser') live++;
+    const max = bal('bots.henchman.max', 4), mul = SS.stage && SS.stage.hpMul ? SS.stage.hpMul() : 1, q = { x: 0, z: 0 };
+    for (let k = 0; k < (n || 1) && live < max; k++) {
+      for (let tryN = 0; tryN < 10; tryN++) {
+        /* his left, his right, then further round behind him */
+        const side = (k + tryN) % 2 ? -1 : 1, a = (boss.yaw || 0) + side * (Math.PI / 2 + 0.5 * (tryN >> 1)), r = (boss.r || 2) + 1.6 + 0.9 * (k >> 1);
+        const x = boss.x + Math.sin(a) * r, z = boss.z + Math.cos(a) * r;
+        q.x = x; q.z = z; W.resolveCircle(q, 0.8, 0.3);
+        if (Math.hypot(q.x - x, q.z - z) > 0.6 || W.heightAt(q.x, q.z) > 0.1 || W.hazardAt(q.x, q.z)) continue;
+        const b = B.spawn('bruiser', q.x, q.z, { exact: true, hpMul: mul, tier: 0 });
+        b.yaw = boss.yaw || 0; b.strafe = side; b.cd = 0.5 + 0.7 * k; b.cd2 = 0.6 + 0.9 * k; b.guard = boss.id;
+        out.push(b); live++;
+        break;
+      }
+    }
+    return out;
   };
 
   /* gone without a kill (the king walking off): the body goes back to the pool, the list drops it at the end of the tick */
@@ -1435,7 +1628,7 @@
 
   /* a rock of the whole body on each hit, turned about the weak point so that the drawn weak point stays in its hit sphere.
      Radians at s.hit = 1, alternating sides; unjolt() takes it off again before the robot next moves */
-  const JOLT = { scuttler: 0.26, drone: 0.34, zapper: 0.17, bruiser: 0.12 };
+  const JOLT = { scuttler: 0.26, drone: 0.34, zapper: 0.17, bruiser: 0.16 };
   const jv = new THREE.Vector3(), jw = new THREE.Vector3();
   function jolt(b) {
     const k = JOLT[b.type];
@@ -1464,17 +1657,17 @@
     const nx = b.x + ex / l * push, nz = b.z + ez / l * push;
     if (push > 0 && (b.fly || !W.hazardAt(nx, nz))) { b.x = nx; b.z = nz; b.shove -= push; }
   }
-  /* weak-point damage within one second adds up: enough of it rocks a bruiser off its feet for a moment */
+  /* weak-point damage within one second adds up: enough of it drops a henchman to a knee, even out of a tackle */
   function coreHit(b, amount, hx, hz) {
     const r = b.core || (b.core = []);
     r.push(clock, amount);
     while (r.length && clock - r[0] > 1) r.splice(0, 2);
     let sum = 0;
     for (let i = 1; i < r.length; i += 2) sum += r[i];
-    if (sum < b.maxHp * bal('bots.bruiser.coreShare', 0.12) || clock < b.coreNext || b.mode === 'rush') return;
-    b.coreNext = clock + bal('bots.bruiser.coreEvery', 3); r.length = 0;
+    if (sum < b.maxHp * bal('bots.henchman.coreShare', 0.3) || clock < b.coreNext) return;
+    b.coreNext = clock + bal('bots.henchman.coreEvery', 2.5); if (b.mode === 'rush') b.mode = ''; r.length = 0;
     const ex = b.x - hx, ez = b.z - hz, l = Math.hypot(ex, ez) || 1;
-    B.stagger(b, bal('bots.bruiser.coreStagger', 0.4) / 0.45, ex / l * 0.4, ez / l * 0.4);      /* (stagger() takes 0.45 of it for a bruiser) */
+    reel(b, bal('bots.henchman.coreStagger', 0.8), ex / l * 0.4, ez / l * 0.4);
   }
 
   /* the animate state, the model, the warning light and the hit flash */
@@ -1511,7 +1704,7 @@
     }
     const glint = b.body3.glint;
     if (glint) {
-      const g = b.mode === 'crouch' || s.mode === 'crouch' ? clamp((s.attack - 0.2) * 1.5, 0, 1) : 0;
+      const g = !b.struck && (b.mode === 'crouch' || s.mode === 'crouch' || b.mode === 'bite') ? clamp((s.attack - 0.2) * 1.5, 0, 1) : 0;
       glint.visible = g > 0;
       if (g > 0) {
         local(b, 0, 0.74, 0.74, mz);
@@ -1528,7 +1721,7 @@
       local(b, m[0], m[1], m[2], mz);
       tell.position.set(mz.x, mz.y, mz.z);
       const cd = camDist(mz.x, mz.y, mz.z);
-      tell.scale.setScalar(Math.min(capAt(cd, b.type === 'boss' ? 0.2 : 0.12), (b.type === 'boss' ? 3 : b.type === 'bruiser' ? 2.2 : b.type === 'zapper' ? 1.7 : b.type === 'drone' ? 0.85 : 1.6) * a * (a > 0.75 ? 1 + 0.35 * Math.sin(b.t * 45) : 1) + 0.2));
+      tell.scale.setScalar(Math.min(capAt(cd, b.type === 'boss' ? 0.2 : 0.12), (b.type === 'boss' ? 3 : b.type === 'bruiser' ? 1.3 : b.type === 'zapper' ? 1.7 : b.type === 'drone' ? 0.85 : 1.6) * a * (a > 0.75 ? 1 + 0.35 * Math.sin(b.t * 45) : 1) + 0.2));
       tell.visible = cd > 1.2;
     }
     const cs = colorSafe();
@@ -1551,7 +1744,8 @@
     nFoes = 1;
     if (ctx.targets && ctx.targets.length > 1) { nFoes = 0; for (let i = 0; i < ctx.targets.length; i++) if (ctx.targets[i].alive !== false) nFoes++; nFoes = nFoes || 1; }
     solo.x = ctx.tx; solo.y = ctx.ty; solo.z = ctx.tz; solo.vx = ctx.tvx || 0; solo.vz = ctx.tvz || 0; solo.low = ctx.low;
-    trackTurns(ctx.targets, dt);
+    refreshFair(); findPad(dt);
+    trackTurns(ctx.targets, dt); trackCamp(ctx.targets, dt);
     trackAir();
     census();
     for (let i = 0; i < list.length; i++) {
@@ -1562,6 +1756,7 @@
       b.shove = Math.min(0.1, b.shove + 0.1 * b.speed * dt);
       if (b.asideT > 0) b.asideT -= dt;
       if (b.navT > 0) b.navT -= dt;
+      if (b.braceT > 0) b.braceT -= dt;
       const T = pickTarget(b, ctx);
       if (b.spawnT > 0) {
         b.spawnT -= dt;
@@ -1586,7 +1781,9 @@
         if (b.fly) b.y += Math.sin(b.t * 30) * 0.6 * dt;
         b.s.attack = b.s.charge = 0;
       } else {
-        b.mt += dt;
+        b.mt += dt; b.skid = false;
+        heat = campOf(T); onPad = pad.on && !fighting() && inPad(T);
+        if (b.counter && (b.mode === '' || b.mode === 'aim')) counter(b, T, d, ctx);
         AI[b.type](b, dt, ctx, T, dx, dz, d);
       }
       const nx = b.x + b.vx * dt, nz = b.z + b.vz * dt;
@@ -1616,7 +1813,7 @@
             if ((b.markT += dt) > 6) { if (Math.hypot(b.x - b.markX, b.z - b.markZ) < 2.2) { b.ghostT = 4; B.ghosts++; } b.markX = b.x; b.markZ = b.z; b.markT = 0; }
           } else if (!b.chasing && b.mode === '') b.markX = undefined;
           if (b.ghostT > 0) b.ghostT -= dt;
-          if (b.type === 'bruiser') { crush(b); if (b.dead) continue; }
+          if (b.mode === 'rush') { crush(b); if (b.dead) continue; }
           if (SS.props && SS.props.resolve && b.y < 1.2 && b.mode !== 'leap' && !(b.hopT > 0) && !(b.ghostT > 0)) SS.props.resolve(b, b.r * 0.9);
           const wantX = b.x, wantZ = b.z;
           W.resolveCircle(b, Math.min(1.7, b.r), b.y + 0.3);
@@ -1702,10 +1899,12 @@
       let best = -1, weak = -1;
       const hit = b.def.hit, ts = tierScale(b);       /* a Heavy robot is drawn larger: its spheres are too */
       trig(b);
+      const open = b.type === 'bruiser' && (b.mode === 'rear' || b.mode === 'rush' || b.stun > 0);        /* the cage is open: the cell is easy to hit */
+      const low = !open ? 0 : b.mode === 'rear' ? 0.25 * clamp(b.mt * 8, 0, 1) : b.mode === 'rush' ? 0.1 : 0.2;                    /* and it is down there with the crouch */
       for (let k = 0; k < hit.length; k++) {
         const h = hit[k];
-        local(b, h.x * ts, h.y * ts, h.z * ts, mz);
-        const t = raySphere(ox, oy, oz, dx, dy, dz, mz.x, mz.y, mz.z, h.r * ts);
+        local(b, h.x * ts, h.y * ts - low, h.z * ts, mz);
+        const t = raySphere(ox, oy, oz, dx, dy, dz, mz.x, mz.y, mz.z, h.r * ts * (open && h.crit ? 1.45 : 1));
         if (t < 0 || t >= maxT) continue;
         if (h.crit) { if (weak < 0 || t < weak) weak = t; } else if (best < 0 || t < best) best = t;
       }
@@ -1737,7 +1936,7 @@
   /* ---------- dying ----------
      A kill counts at once (the robot leaves B.list, so score, drop and the wave never wait), but the body stays in B.dying: no brain, no hit
      spheres, s.dying 0..1 driving the model's come-apart, a small burst now and the scrap burst when it is over */
-  const DIE = { scuttler: 0.75, drone: 0.8, zapper: 0.8, bruiser: 0.9, boss: 2.5 };
+  const DIE = { scuttler: 0.75, drone: 0.8, zapper: 0.8, bruiser: 0.75, boss: 2.5 };
   function die(b) {
     b.dead = true;
     unjolt(b);
@@ -1825,7 +2024,7 @@
     F.sparks(hx, hy, hz, crit ? 10 : 5, crit ? 0xffe14a : cut ? 0xaab2c4 : 0x9fefff, 7, 0.3);
     if (b.hp > 0) {
       /* a hit that takes a quarter of its health in one go rocks a small robot off its attack */
-      if (amount >= b.maxHp * 0.25 && b.type !== 'boss' && b.type !== 'bruiser') { const ex = b.x - hx, ez = b.z - hz, l = Math.hypot(ex, ez) || 1; B.stagger(b, 0.25, ex / l * 0.5, ez / l * 0.5); }
+      if (amount >= b.maxHp * 0.25 && b.type !== 'boss' && b.type !== 'bruiser' && !(b.braceT > 0)) { const ex = b.x - hx, ez = b.z - hz, l = Math.hypot(ex, ez) || 1; reel(b, 0.25, ex / l * 0.5, ez / l * 0.5); }
       else if (crit && b.type === 'bruiser') coreHit(b, amount, hx, hz);
       return false;
     }
@@ -1838,7 +2037,7 @@
     for (const b of B.list) putBody(b);
     for (const b of B.dying) { putBody(b); if (b.type === 'boss') { POOL.boss.length = 0; QUEUE.push('boss'); later(); } }
     B.list.length = 0; B.dying.length = 0; B.boss = null; squadOpen = false; lastStart = -9; clock = 0; B.lost = 0;
-    lastOn = false; navSum = null; navAt = -9; navBaseAt = -9; navFields.length = 0; B.ghosts = 0;
+    camps.clear(); foughtAt = -99; pad.on = false; pad.t = 0; FA.wave = -1; lastOn = false; navSum = null; navAt = -9; navBaseAt = -9; navFields.length = 0; B.ghosts = 0;
     for (const s of B.shots) { s.on = false; s.m.visible = false; }
     for (const g of B.rings) g.on = false;
     drawShadows();

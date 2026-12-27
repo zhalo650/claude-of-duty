@@ -253,6 +253,16 @@
     cham(armor, gun, 0.46, 0.13, 0.045, 0.018, 0, 0.16, -0.355, 0, 0, 0);
     for (const x of [-0.13, 0.13]) nut(armor, 0.022, x, 0.3, 0.258, 'z');
     armor.node.visible = false;
+    /* the Heavy (tier 2; bots.js shows this part): two tall furnace vents standing off its back, hot seams down the chest */
+    const heavy = body.part('heavy', 0, 0, 0), ember = K.glow(0xffa22a), emberHot = K.glow(0xffe9b0);
+    for (const x of [-1, 1]) {
+      const a = [x * 0.24, 0.42, -0.2], b = [x * 0.56, 1.32, -0.42], at = (t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+      rod(heavy, iron, a, at(0.4), 0.1, 0.085, 7); rod(heavy, ember, at(0.4), at(0.9), 0.066, 0.05, 6); rod(heavy, gun, at(0.88), at(1.06), 0.075, 0.095, 7);
+      rod(heavy, emberHot, at(1.055), at(1.08), 0.075, 0.05, 6);
+      for (const q of [0.5, 0.62, 0.74]) rod(heavy, black, at(q), at(q + 0.04), 0.084, 0.084, 7);
+      rod(heavy, ember, [x * 0.15, 0.44, 0.262], [x * 0.1, 0.2, 0.275], 0.018, 0.018, 4);
+    }
+    heavy.node.visible = false;
     parts.armor = { kit: armor };
 
     return {

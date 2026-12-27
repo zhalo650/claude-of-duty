@@ -5,6 +5,10 @@
    Pressure: ground robots have their own cap by difficulty and arrive in GROUPS with a lull before each one; drones have their
    own floor in the air and arrive as whole squads from the edge of the yard. A kill made on the move pays armour (a flow kill). Jammers, pad, crate, barrels and jump pads are SS.props things; when
    props.spawn() gives nothing the wave is a plain clear and the supply arrives by itself. Every objective also ends on a time cap.
+   Waves 1 to 5 teach (stage: waves.firstLoop); from wave 6 on every wave but the King's is a CARD drawn from a bag: an objective
+   (clear, jammers, hold, raid, escort, bounty, stand, elites) with or without a TWIST (swarm, henchmen, volatile, blackout, roll, relay).
+   A card comes back only when the whole bag is played, and neighbours share neither objective nor twist. Wave FINAL (20) is the last
+   showdown: beating it is a win (game.js G.win), and the player may go on endlessly.
    Wave sizes, costs and drops come from SS.balance; numbers it does not have yet are SS.bal('stage.*', default). */
 (function () {
   const SS = window.SS, W = SS.world, B = SS.bots, PK = SS.pickups, A = SS.audio, I = SS.input, G = SS.game, PL = SS.player, WP = SS.weapons;
@@ -23,7 +27,54 @@
   /* flow kills: clock = run time, airT = seconds off the floor, byMate = set while a teammate's hit is being applied */
   let clock = 0, airT = 0, paidAt = -9, flowTold = 0, byMate = null;
   const marker = { x: 0, y: 0, z: 0, label: '' };
-  const KINDS = ['clear', 'jammers', 'hold', 'raid', 'boss'];
+  const KINDS = ['clear', 'jammers', 'hold', 'raid', 'boss', 'escort', 'bounty', 'stand', 'elites'];
+
+  /* ---------- the cards of the bag ---------- */
+  /* from = first wave it may come in; say = the line under the wave's banner; hunts = the King may visit it */
+  const CARDS = [
+    { id: 'swarm', kind: 'clear', twist: 'swarm', say: 'Swarm! Dozens of weak robots, one or two hits each' },
+    { id: 'henchmen', kind: 'clear', twist: 'henchmen', hunts: true, say: "The King's henchmen are out. They run you down in pairs" },
+    { id: 'volatile', kind: 'clear', twist: 'volatile', hunts: true, say: 'Volatile! Every robot blows up when it dies. Keep your distance' },
+    { id: 'bounty', kind: 'bounty', say: 'Bounty hunt! Three fast runners. Scrap each one before it gets away' },
+    { id: 'escort', kind: 'escort', hunts: true, say: 'Walk the supply cart across the yard. Stay close and keep robots off it' },
+    { id: 'stand', kind: 'stand', say: 'Last stand! Stay alive until the timer runs out' },
+    { id: 'elites', kind: 'elites', from: 7, say: 'Elite duel! A few tough ones, marked in gold' },
+    { id: 'roll', kind: 'hold', twist: 'roll', hunts: true, say: 'The pad is moving! Stay with it and clear the robots out of the circle' },
+    { id: 'relay', kind: 'hold', twist: 'relay', hunts: true, say: 'Two pads take turns. Hold the lit one and clear the robots out of it' },
+    { id: 'darkjam', kind: 'jammers', twist: 'blackout', say: 'Blackout! Find the red beams and smash the jammers' },
+    { id: 'raidvolt', kind: 'raid', twist: 'volatile', say: 'Volatile drones! Shoot them down before they reach you' },
+    { id: 'jamhench', kind: 'jammers', twist: 'henchmen', say: 'Smash the jammers while the henchmen hunt you' },
+    { id: 'darkstand', kind: 'stand', twist: 'blackout', from: 8, say: 'Last stand in the dark! Stay alive until the timer runs out' },
+    { id: 'swarmcart', kind: 'escort', twist: 'swarm', from: 8, say: 'Walk the supply cart through a swarm. Stay close to it' }
+  ];
+  const PLAIN = { id: 'plain', kind: 'clear', hunts: true };
+  let bag = [], played = [], card = PLAIN;             /* played[n] = the card wave n was given: a retry gets the same one */
+  const FINAL = () => SS.bal('stage.finalWave', 20);
+  /* what this wave does to the pace: robot health and tier, how many at once, how soon the next group, drones or not */
+  const pace = { hp: 1, tier: undefined, cap: 1, lull: 1, sky: true, weak: false };
+  let twist = '', tailT = 0, burnT = 0, winT = 0, hadLast = -99, blockSaid = -99;
+
+  function drawCard(n) {
+    if (played[n]) return played[n];
+    const prev = played[n - 1] && played[n - 1].kind !== 'boss' ? played[n - 1] : played[n - 2] || PLAIN;
+    /* the wave that hands out the Twin Rivets is a swarm: the crowd they were made for */
+    const pair = SS.bal('weapons.pistol.akimbo.wave', 11);
+    const fits = (c, strict) => n >= (c.from || 6) && !(c.id === 'swarm' && n < pair && n >= 6 && pair % 5 !== 0 && strict) &&
+      !(n < pair && n >= pair - 2 && (c.kind === 'clear' || c.twist === 'swarm')) && c.kind !== prev.kind && (!c.twist || c.twist !== prev.twist);
+    let i = n === pair ? bag.findIndex((c) => c.id === 'swarm') : -1;
+    if (i < 0) i = bag.findIndex((c) => fits(c, true));
+    if (i < 0) {                                         /* played out: a fresh bag, its order never the same */
+      bag = bag.concat(shuffle(CARDS.filter((c) => bag.indexOf(c) < 0)));
+      i = n === pair ? bag.findIndex((c) => c.id === 'swarm') : bag.findIndex((c) => fits(c, n < pair));
+    }
+    if (i < 0) return (played[n] = PLAIN);
+    return (played[n] = bag.splice(i, 1)[0]);
+  }
+  /* game.js keeps this with a wave's start, so that "Try this wave again" is the same wave */
+  ST.plan = () => ({ bag: bag.slice(), played: played.slice() });
+  ST.replan = function (q) { if (q) { bag = q.bag.slice(); played = q.played.slice(); } };
+  ST.finalWave = FINAL;
+  ST.cards = CARDS;                                 /* test hook */
 
   /* ---------- props, every call guarded ---------- */
   const spawnProp = (kind, x, y, z, opt) => (SS.props && SS.props.spawn ? SS.props.spawn(kind, x, y, z, opt) || null : null);
@@ -57,12 +108,52 @@
     return out;
   }
 
+  /* the way from one free cell to another over open floor, as a list of cells ([] when there is none); no = cells to keep off */
+  const NC = W.N || 17, back = new Int16Array(NC * NC), line = new Int16Array(NC * NC);
+  const WAYS = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
+  function route(a, b, no, out) {
+    out.length = 0;
+    back.fill(-1);
+    const goal = b.r * NC + b.c;
+    let head = 0, tail = 0;
+    line[tail++] = a.r * NC + a.c; back[line[0]] = line[0];
+    if (no) for (const q of no) { const i = q.r * NC + q.c; if (i !== line[0] && i !== goal) back[i] = -2; }
+    while (head < tail && back[goal] < 0) {
+      const i = line[head++], c = i % NC, rr = (i / NC) | 0;
+      for (let k = 0; k < 8; k++) {
+        const c2 = c + WAYS[k][0], r2 = rr + WAYS[k][1];
+        if (W.cellH(c2, r2) > 0 || back[r2 * NC + c2] !== -1) continue;
+        if (k >= 4 && (W.cellH(c2, rr) > 0 || W.cellH(c, r2) > 0)) continue;
+        back[r2 * NC + c2] = i; line[tail++] = r2 * NC + c2;
+      }
+    }
+    if (back[goal] < 0) return out;
+    for (let i = goal; ; i = back[i]) { out.push(cellAt(i)); if (back[i] === i) break; }
+    return out.reverse();
+  }
+  const cells = new Map();
+  function cellAt(i) {
+    let f = cells.get(i);
+    if (!f) { const c = i % NC, rr = (i / NC) | 0; f = { c, r: rr, x: c * W.CELL - W.HALF + W.CELL / 2, z: rr * W.CELL - W.HALF + W.CELL / 2 }; cells.set(i, f); }
+    return f;
+  }
+  const nearCell = (q) => { let b = null, bd = 1e9; for (const f of W.freeCells) { const d = flat(f, q); if (d < bd) { bd = d; b = f; } } return b; };
+  /* a body moving along a route: o = { way, at }, pos = what moves. Returns the metres it went; o.at === way.length at the end */
+  function follow(o, pos, step) {
+    let left = step;
+    while (left > 1e-4 && o.at < o.way.length) {
+      const q = o.way[o.at], dx = q.x - pos.x, dz = q.z - pos.z, d = Math.hypot(dx, dz);
+      if (d <= left) { pos.x = q.x; pos.z = q.z; left -= d; o.at++; } else { pos.x += dx / d * left; pos.z += dz / d * left; o.dx = dx / d; o.dz = dz / d; left = 0; }
+    }
+    return step - left;
+  }
+
   /* barrels stand where a fight passes; new ones are rolled in between waves, never next to a player */
   function stockBarrels() {
     barrels = barrels.filter((b) => !gone(b));
     const want = SS.bal('stage.barrels', I.isTouch ? 4 : 6) - barrels.length;
     if (want <= 0) return;
-    const pool = shuffle(floorCells().filter((f) => flat(f, p) >= 10 && clearOf(f, pads, 4)));
+    const pool = shuffle(floorCells().filter((f) => flat(f, p) >= 10 && clearOf(f, pads, 4) && !(obj && obj.way && obj.way.indexOf(cellAt(f.r * NC + f.c)) >= 0)));
     for (const f of spread(pool, want, 9, barrels)) {
       const b = spawnProp('barrel', f.x + SS.rand(-1, 1), 0, f.z + SS.rand(-1, 1), {});
       if (!b) return;
@@ -87,14 +178,15 @@
       /* thrown so that the top of the arc clears the ledge and the way down ends on it (player gravity 27) */
       const vy = SS.clamp(Math.sqrt(54 * (t.y + 1.5)), 13, 22), air = vy / 27 + Math.sqrt(3 / 27);
       const vx = (t.x - best.x) / air, vz = (t.z - best.z) / air, k = Math.min(1, 11 / (Math.hypot(vx, vz) || 1));
-      if (!spawnProp('pad', best.x, 0, best.z, { label: 'Jump pad', vy, vx: vx * k, vz: vz * k })) return;
-      pads.push(best);
+      const prop = spawnProp('pad', best.x, 0, best.z, { label: 'Jump pad', vy, vx: vx * k, vz: vz * k });
+      if (!prop) return;
+      pads.push({ x: best.x, z: best.z, c: best.c, r: best.r, prop });
     }
   }
 
   /* ---------- the two objectives with things in them ---------- */
   function placeJammers() {
-    const num = SS.bal('stage.jammer.count', 3);
+    const num = SS.bal('stage.jammer.count', 3) + (G.wave > 5 ? SS.bal('stage.jammer.later', 1) : 0);
     /* the first time round all of them stand on the floor, one of them close by and in sight; later two sit up on perches */
     const high = S.loop ? shuffle(perches().filter((q) => flat(q, p) >= 10)).slice(0, num - 1) : [];
     const far = shuffle(floorCells().filter((f) => flat(f, p) >= 12 && openness(f) >= 3 && clearOf(f, pads, 4)));
@@ -106,58 +198,130 @@
     const spots = high.concat(spread(far, num - high.length, 16, high));
     const list = [];
     for (const q of spots) {
-      const j = spawnProp('jammer', q.x, q.y || 0, q.z, { hp: SS.bal('stage.jammer.hp', 160), label: 'Jammer', onDestroy: () => {} });
+      const j = spawnProp('jammer', q.x, q.y || 0, q.z, { hp: SS.bal('stage.jammer.hp', 160) * (G.wave > 5 ? SS.bal('stage.jammer.laterHp', 1.8) : 1), label: 'Jammer', onDestroy: () => {} });
       if (j) list.push(j);
     }
     if (list.length < num) { list.forEach(removeProp); return null; }
-    return { kind: 'jammers', t: 0, list, down: 0, goal: num, cap: SS.bal('stage.jammer.cap', 70), warned: false };
+    return { kind: 'jammers', t: 0, list, down: 0, goal: num, cap: SS.bal('stage.jammer.cap', G.wave > 5 ? 95 : 70), warned: false };
   }
 
+  function padAt(f, radius, goal) {
+    const pad = spawnProp('holdpad', f.x, 0, f.z, { label: 'Hold', radius, time: goal, onEnter: () => {} });
+    if (pad && pad.data) pad.data.progress = 0;
+    return pad;
+  }
   function placePad() {
-    /* never a jump pad inside the circle: it would throw the holder out */
-    let pool = floorCells().filter((f) => { const d = flat(f, p); return d >= 10 && d <= 24 && openness(f) >= 6 && clearOf(f, pads, 6); });
+    /* never a jump pad inside the circle: it would throw the holder out (a rolling circle switches off the ones it passes) */
+    const good = (a, b, list) => { const at = list || floorCells(); return at.filter((f) => { const d = flat(f, p); return d >= a && d <= b && openness(f) >= 6 && clearOf(f, pads, 6); }); };
+    let pool = good(10, 24);
     if (!pool.length) pool = floorCells().filter((f) => flat(f, p) >= 8);
     if (!pool.length) return null;
-    const f = SS.pick(pool);
-    const goal = SS.bal('stage.hold.secs', 18), radius = SS.bal('stage.hold.radius', 6);
-    const pad = spawnProp('holdpad', f.x, 0, f.z, { label: 'Hold', radius, time: goal, onEnter: () => {} });
+    const f = SS.pick(pool), goal = SS.bal('stage.hold.secs', 18), radius = SS.bal('stage.hold.radius', 6) * (twist === 'roll' ? 0.9 : twist === 'relay' ? 0.85 : 1);
+    const pad = padAt(f, radius, goal);
     if (!pad) return null;
-    if (pad.data) pad.data.progress = 0;
-    return { kind: 'hold', t: 0, pad, held: 0, said: 0, goal, cap: SS.bal('stage.hold.cap', 70), warned: false, inside: false,
-      r: pad.r > 1.5 ? pad.r : radius };
+    const o = { kind: 'hold', t: 0, pad, other: null, swapT: 0, held: 0, said: 0, goal, cap: SS.bal('stage.hold.capSecs', 110), warned: false, state: '',
+      way: null, at: 0, dx: 0, dz: 0, r: pad.r > 1.5 ? pad.r : radius };
+    if (twist === 'relay') {
+      const far = shuffle(good(0, 99).filter((q) => { const d = flat(q, f); return d >= 15 && d <= 28; }));
+      if (far.length) o.other = padAt(far[0], radius, goal);
+      if (o.other) o.other.data.dark = true; else twist = '';
+    } else if (twist === 'roll') { o.way = []; nextLeg(o); if (!o.way.length) { twist = ''; o.way = null; } }
+    return o;
+  }
+  /* where the rolling pad goes next: an open spot some way off */
+  function nextLeg(o) {
+    const from = nearCell(o.pad), pool = shuffle(floorCells().filter((q) => { const d = flat(q, from); return d >= 12 && d <= 30 && openness(q) >= 5; }));
+    o.at = 0; o.way.length = 0;
+    if (pool.length) route(from, pool[0], null, o.way);
+  }
+
+  /* the cart: from open floor near the player to the far side, 45 to 65 m over open floor */
+  function placeCart() {
+    const block = pads.slice(), way = [], want = SS.bal('stage.escort.metres', 46);
+    const starts = shuffle(floorCells().filter((f) => { const d = flat(f, p); return d >= 7 && d <= 20 && clearOf(f, pads, 4); }));
+    let best = null, score = 1e9;
+    for (let i = 0; i < Math.min(5, starts.length); i++) {
+      for (const g of shuffle(floorCells().filter((q) => flat(q, starts[i]) >= 26)).slice(0, 5)) {
+        route(starts[i], g, block, way);
+        if (way.length < 2) continue;
+        let len = 0;
+        for (let k = 1; k < way.length; k++) len += flat(way[k], way[k - 1]);
+        const off = Math.abs(len - want);
+        if (off < score) { score = off; best = { way: way.slice(), len }; }
+      }
+    }
+    if (!best || best.len < 24) return null;
+    const a = best.way[0], b = best.way[1];
+    /* nothing may stand on its road */
+    for (const q of barrels.slice()) if (best.way.some((w) => flat(w, q) < 3)) { removeProp(q); barrels.splice(barrels.indexOf(q), 1); }
+    const cart = spawnProp('cart', a.x, 0, a.z, { label: 'Cart', yaw: Math.atan2(-(b.x - a.x), -(b.z - a.z)) });
+    if (!cart) return null;
+    cart.data.roll = 0; cart.data.mood = 0; cart.data.near = SS.bal('stage.escort.near', 9);
+    return { kind: 'escort', t: 0, cart, way: best.way, at: 1, dx: b.x - a.x, dz: b.z - a.z, went: 0, said: 0, goal: Math.round(best.len), len: best.len,
+      cap: SS.bal('stage.escort.cap', 115), warned: false, state: '' };
   }
 
   const onPad = (q) => q.alive !== false && flat(q, obj.pad) <= obj.r && q.y < obj.pad.y + 2.5;
+  /* walking robots inside a circle (drones over it do not count) */
+  function within(at, rad) {
+    let n = 0;
+    for (const b of B.list) if (!b.dead && !b.fly && !(b.spawnT > 0) && b !== hunter && (b.x - at.x) * (b.x - at.x) + (b.z - at.z) * (b.z - at.z) < (rad + 0.4 * b.r) * (rad + 0.4 * b.r)) n++;
+    return n;
+  }
+  /* on the hold pad nothing gives armour back but a pickup (game.js: the creep; payFlow: the kills) */
+  ST.noHeal = () => false;      /* the player asked for this: armour heals on the pad as anywhere else */
 
   /* the objective is over, won or timed out: what is left of the wave is a short mop-up */
+  const DONE = {      /* [label when won, label when lost, banner when won, banner when lost, drop] */
+    jammers: ['Jammers down', 'Jammers burnt out', 'Jammers down!', 'Jammers burnt out', 'overdrive'],
+    hold: ['Pad held', 'Pad lost', 'Pad held!', 'The pad lost power', 'health'],
+    escort: ['Cart delivered', 'Cart lost', 'Cart delivered!', 'The cart broke down', 'health'],
+    bounty: ['Bounties paid', 'Runners gone', 'Bounty paid!', 'They got away', 'overdrive'],
+    stand: ['You held', 'You held', 'You held them off!', '', 'health'],
+    elites: ['Elites scrapped', 'Elites gone', 'Elites scrapped!', 'The elites pulled out', 'overdrive']
+  };
   function finishObjective(won) {
-    const o = obj, ob = S.objective, U = SS.hud;
+    const o = obj, ob = S.objective, U = SS.hud, D = DONE[o.kind], late = G.wave > 5;
+    const at = o.kind === 'hold' ? o.pad : o.kind === 'escort' ? o.cart : p, ax = at.x, az = at.z;
     obj = null;
     sendHunterHome();                            /* the job is done: a visiting King goes */
-    if (o.kind === 'jammers') o.list.forEach(removeProp); else removeProp(o.pad);
-    G.queue = G.queue.filter((t) => t !== 'drone').slice(0, SS.bal('stage.mopUp', 4));
-    mop = true;
+    if (o.kind === 'jammers') o.list.forEach(removeProp);
+    else if (o.kind === 'hold') { removeProp(o.pad); removeProp(o.other); pads.forEach((f) => setProp(f.prop, 'idle')); }
+    else if (o.kind === 'escort') {
+      removeProp(o.cart);
+      if (won) { SS.fx.scrap(ax, 0.9, az, 16, 0xb57f45, 6, 0.17); SS.fx.sparks(ax, 1, az, 16, 0xffd23a, 7, 0.5); A.play('crate'); }
+    }
+    /* what is left is a short mop-up: a wave already long enough gets nobody new */
+    G.queue = G.queue.filter((t) => t !== 'drone').slice(0, o.kind === 'stand' ? 0 : late ? (waveT < 40 ? SS.bal('stage.mopUpLate', 7) : waveT < 60 ? 3 : 0) : SS.bal('stage.mopUp', 4));
+    mop = true; grpLeft = Math.min(grpLeft, G.queue.length);
+    if (o.kind === 'stand' || o.kind === 'elites') burnAll();
     ob.progress = 0; ob.goal = G.queue.length + foes();
-    ob.label = (o.kind === 'jammers' ? (won ? 'Jammers down' : 'Jammers burnt out') : (won ? 'Pad held' : 'Pad lost')) + ': scrap the rest';
+    ob.label = D[won ? 0 : 1] + (ob.goal ? ': scrap the rest' : '');
     if (won) {
-      const bonus = SS.bal('stage.objectiveBonus', 150) * G.wave;
+      const share = o.share === undefined ? 1 : o.share, bonus = Math.round(SS.bal('stage.objectiveBonus', 150) * G.wave * share);
       G.score += bonus;
-      U.banner(o.kind === 'jammers' ? 'Jammers down!' : 'Pad held!', 'Bonus +' + bonus.toLocaleString('en-US'));
+      U.banner(D[2], 'Bonus +' + bonus.toLocaleString('en-US'));
       A.play('power');
-      const at = o.kind === 'jammers' ? p : o.pad, need = WP.needs();
-      dropAt(o.kind === 'jammers' ? 'overdrive' : 'health', at.x + 1.4, at.z);
-      if (need.length) dropAt(SS.pick(need), at.x - 1.4, at.z);
+      const need = WP.needs();
+      dropAt(D[4], ax + 1.4, az);
+      if (need.length) dropAt(SS.pick(need), ax - 1.4, az);
+      if (o.kind === 'escort') { const said = giveKit(); if (said) U.toast('The cart held parts: ' + said, 3); }
     } else {
-      U.banner(o.kind === 'jammers' ? 'Jammers burnt out' : 'The pad lost power', 'No bonus. Finish them off');
+      U.banner(D[3], 'No bonus. Finish them off');
       A.play('ui');
     }
     SS.emit('objective', ob.kind, ob.progress, ob.goal);
   }
 
-  function updateObjective(dt) {
-    const o = obj, ob = S.objective;
-    o.t += dt;
-    if (o.kind === 'jammers') {
+  /* one step of a state that is said once: the label, a sound */
+  function mood(o, state, label, sound) {
+    if (o.state === state) return;
+    o.state = state; S.objective.label = label;
+    if (sound) A.play(sound);
+  }
+
+  const RUN = {
+    jammers(o, ob) {
       let down = 0;
       for (const j of o.list) if (gone(j)) down++;
       if (down !== o.down) {
@@ -166,33 +330,268 @@
         SS.emit('objective', ob.kind, down, o.goal);
         if (down >= 1) huntDue = true;
       }
-      if (down >= o.goal) return finishObjective(true);
-    } else {
-      let inside = onPad(p);
+      return down >= o.goal;
+    },
+
+    hold(o, ob, dt) {
+      if (o.way && o.state !== '' && o.state !== 'away') {          /* rolling: it moves while somebody stands on it */
+        follow(o, o.pad, SS.bal('stage.hold.roll', 1.5) * dt);
+        if (o.at >= o.way.length) nextLeg(o);
+      }
+      for (const f of pads) setProp(f.prop, flat(f, o.pad) < o.r + 2 ? 'done' : 'idle');
+      let on = onPad(p);
       const mates = SS.net && SS.net.active && SS.net.mates;
-      if (mates) for (const m of mates) if (onPad(m)) inside = true;
-      if (inside !== o.inside) {
-        o.inside = inside; ob.label = inside ? 'Holding the pad: stay in the circle' : 'Get on the pad';
-        setProp(o.pad, inside ? 'on' : 'idle');
-        if (inside) A.play('checkpoint');
+      if (mates) for (const m of mates) if (onPad(m)) on = true;
+      /* a robot or two in the circle is let off (none on Meltdown); more stop the count */
+      const inn = within(o.pad, o.r), foesIn = inn > SS.bal('stage.hold.letOff.' + G.diff, G.diff === 'chill' ? (G.wave >= 10 ? 2 : 1) : G.diff === 'normal' ? 1 : 0) ? inn : 0, d = o.pad.data;
+      d.bad = foesIn > 0;
+      setProp(o.pad, on ? 'on' : 'idle');
+      const running = on && !foesIn && airT < SS.bal('stage.hold.air', 99);
+      if (!on) mood(o, 'away', o.other ? 'Get on the lit pad' : 'Get on the pad');
+      else if (foesIn) {
+        mood(o, 'blocked', 'Stopped: clear the circle', 'ui');
+        if (clock - blockSaid > 14) { blockSaid = clock; SS.hud.toast('The pad stops while robots crowd the circle: clear them out', 3); }
+      } else if (!running) mood(o, 'air', 'Feet on the pad');
+      else mood(o, 'run', o.way ? 'Holding: move with the pad' : 'Holding the pad', 'checkpoint');
+      if (!running) return false;
+      o.held = Math.min(o.goal, o.held + dt); ob.progress = o.held; d.progress = o.held / o.goal;
+      if (o.other) o.other.data.progress = d.progress;
+      if (o.held >= o.goal * SS.balance.boss.hunt.enterAt) huntDue = true;
+      if (o.held >= o.goal - 1e-6) return true;
+      if (Math.floor(o.held / 10) > o.said) {
+        o.said = Math.floor(o.held / 10);
+        SS.hud.toast(Math.round(o.goal - o.said * 10) + ' seconds to go', 2);
+        SS.emit('objective', ob.kind, o.held, o.goal);
       }
-      if (inside) {
-        o.held = Math.min(o.goal, o.held + dt); ob.progress = o.held;
-        if (o.pad.data) o.pad.data.progress = o.held / o.goal;
-        if (Math.floor(o.held / 10) > o.said && o.held < o.goal) {
-          o.said = Math.floor(o.held / 10);
-          SS.hud.toast(Math.round(o.goal - o.said * 10) + ' seconds to go', 2); A.play('checkpoint');
-          SS.emit('objective', ob.kind, o.held, o.goal);
-        }
-        if (o.held >= o.goal * SS.balance.boss.hunt.enterAt) huntDue = true;
+      if (o.other && (o.swapT += dt) >= SS.bal('stage.hold.swap', 6) && o.goal - o.held > 1.5) {
+        o.swapT = 0; const q = o.pad; o.pad = o.other; o.other = q;
+        const fl = SS.props.floor, i = fl.indexOf(o.pad), j = fl.indexOf(q);
+        if (i > j && j >= 0) { fl[i] = q; fl[j] = o.pad; }              /* the lit one stands first: that is the one the robots go for */
+        o.pad.data.dark = false; q.data.dark = true; q.data.bad = false; setProp(q, 'idle');
+        o.state = ''; SS.hud.toast('Switch! The other pad is lit', 2.5); A.play('objective');
       }
-      if (o.held >= o.goal - 1e-6) return finishObjective(true);
+      return false;
+    },
+
+    escort(o, ob, dt) {
+      const c = o.cart, d = c.data, near = flat(c, p) <= d.near && p.alive !== false, foesAt = within(c, SS.bal('stage.escort.block', 3));
+      const go = near && !foesAt;
+      d.mood = go ? 1 : foesAt ? 2 : 0;
+      if (go) mood(o, 'run', 'Cart rolling: stay close', 'checkpoint');
+      else if (foesAt) mood(o, 'blocked', 'Cart stopped: clear robots off it', 'ui');
+      else mood(o, 'away', 'Get back to the cart');
+      if (!go) return false;
+      const x = c.x, z = c.z, m = follow(o, c, SS.bal('stage.escort.speed', 1.3) * dt);
+      o.went += m; d.roll += m; ob.progress = Math.min(o.goal, o.went);
+      d.yaw += SS.angDiff(Math.atan2(-o.dx, -o.dz), d.yaw) * Math.min(1, 3 * dt);
+      /* somebody standing on its load rides along */
+      if (p.grounded && Math.abs(p.y - (c.y + 1.42)) < 0.12 && Math.hypot(p.x - x, p.z - z) < 1.1) { p.x += c.x - x; p.z += c.z - z; }
+      if (o.went >= o.len * 0.3) huntDue = true;
+      if (o.went >= o.len * 0.5 && !o.said) { o.said = 1; SS.hud.toast('Half way there', 2); SS.emit('objective', ob.kind, ob.progress, o.goal); }
+      return o.at >= o.way.length;
+    },
+
+    bounty(o, ob, dt) {
+      const b = o.bot;
+      if (b && (b.dead || B.list.indexOf(b) < 0)) { o.bot = null; o.nextT = 2.5; o.done++; }        /* (paid in onKill) */
+      else if (b) {
+        runAway(o, b, dt);
+        if ((o.left -= dt) <= 0) {
+          SS.hud.toast('That one got away', 2.5); A.play('ui');
+          burn(b); o.bot = null; o.nextT = 1.5; o.done++;
+        } else if (o.left < 10 && !o.hurry) { o.hurry = true; SS.hud.toast('10 seconds before it gets away', 2.5); }
+      } else if (o.done >= o.goal) return true;
+      else if ((o.nextT -= dt) <= 0) sendRunner(o);
+      o.share = o.paid / o.goal;
+      ob.progress = o.paid;
+      const now = o.bot && !o.bot.dead ? o.done * 4 + (o.trip > 0 ? 2 : 1) : 0;       /* (words are put together only when they change) */
+      if (now !== o.state) { o.state = now; ob.label = now ? 'Bounty ' + (o.done + 1) + ' of ' + o.goal + ': ' + (o.trip > 0 ? 'hit it now' : 'chase it down') : 'Next runner coming'; }
+      return false;
+    },
+
+    stand(o, ob) {
+      ob.progress = Math.min(o.goal, Math.floor(o.t));
+      const half = o.t > o.goal * 0.5;
+      if (half && !o.said) { o.said = 1; SS.hud.toast('Half way. They are coming faster', 2.5); pace.lull = 0.15; pace.cap = SS.bal('stage.stand.crowd', 1.7) * 1.2; }
+      if (!o.last && o.goal - o.t <= 10) { o.last = true; ob.label = 'Last stand: ten more seconds'; A.play('objective'); }
+      return o.t >= o.goal;
+    },
+
+    elites(o, ob, dt) {
+      let up = 0;
+      for (let i = o.up.length - 1; i >= 0; i--) {
+        const b = o.up[i];
+        if (b.dead || B.list.indexOf(b) < 0) { o.up.splice(i, 1); o.down++; ob.progress = o.down; o.nextT = Math.min(o.nextT, 2.5); SS.emit('objective', ob.kind, o.down, o.goal); if (o.down < o.goal) SS.hud.toast('Elite down: ' + (o.goal - o.down) + ' to go', 2); continue; }
+        if (b.cd > 0) b.cd -= dt * 0.7;                              /* they strike sooner than their kind */
+        if (up < 4) SS.props.beam(up, b.x, b.fly ? b.y : 0, b.z, 0xffc021);
+        up++;
+      }
+      if (o.sent < o.goal && (o.nextT -= dt) <= 0 && up < 2) {
+        const f = spawnSpot(16), type = o.types[o.sent % o.types.length], row = SS.balance.bots[type], T = SS.balance.tiers[2];
+        const hp = SS.bal('stage.elite.hp', 700) * (1 + SS.bal('stage.elite.hpPerWave', 0.05) * (G.wave - 6)) * ((SS.balance.diffs[G.diff] || {}).hp || 1) * (type === 'drone' ? 0.6 : 1);
+        const b = B.spawn(type, f.x, f.z, { tier: 2, hpMul: hp / (row.hp * T.hp) });
+        if (b) { b.armor = Math.min(b.armor, SS.bal('stage.elite.armor', 1)); b.hp = b.maxHp = hp; b.speed *= SS.bal('stage.elite.speed', 1.2); b.elite = true; o.up.push(b); A.play('boss_step', 0.8); }
+        o.sent++; o.nextT = SS.bal('stage.elite.every', 20);
+      }
+      return o.down >= o.goal;
     }
-    if (!o.warned && o.t >= o.cap - 20) {
-      o.warned = true;
-      SS.hud.toast(o.kind === 'jammers' ? 'The jammers are overheating: 20 seconds' : 'The pad is losing power: 20 seconds', 3);
+  };
+
+  /* ---------- the runner: a scuttler that runs from the player. Its own brain is held (stun) and its legs are driven from here ---------- */
+  function sendRunner(o) {
+    let f = null, bd = -1;
+    for (let i = 0; i < 12; i++) { const q = SS.pick(W.freeCells), d = flat(q, p); if (d > 14 && d < 34 && Math.random() * d > bd) { bd = d; f = q; } }
+    if (!f) f = W.randomFree(p.x, p.z, 12);
+    const row = SS.balance.bots.scuttler;
+    const hp = SS.bal('stage.bounty.hp', 260) * (1 + SS.bal('stage.bounty.hpPerWave', 0.05) * (G.wave - 6)) * ((SS.balance.diffs[G.diff] || {}).hp || 1);
+    const b = B.spawn('scuttler', f.x, f.z, { tier: 0, hpMul: hp / row.hp });
+    if (!b) { o.done++; return; }
+    b.hp = b.maxHp = hp; b.armor = 0; b.runner = true; o.bot = b; o.left = SS.bal('stage.bounty.secs', 32); o.hurry = false; o.way.length = 0; o.at = 0; o.restT = SS.rand(4, 6); o.reel = 0;
+    SS.hud.toast(o.done ? 'Another runner! Follow the green beam' : 'Runner! Follow the green beam', 3);
+    A.play('objective');
+  }
+  function runAway(o, b, dt) {
+    if (b.spawnT > 0) return;
+    SS.props.beam(0, b.x, 0, b.z, 0x46ff86);
+    /* a punch or a heavy hit (B.stagger) trips it: it lies there for a moment, but not twice in a row */
+    if (b.stun > 0.3 && o.reel <= 0) { o.reel = 2.5; o.trip = Math.min(0.9, b.stun + 0.3); }
+    o.reel -= dt;
+    if (o.trip > 0) { o.trip -= dt; b.stun = 0.35; return; }
+    b.stun = 0.25;
+    const d = flat(b, p);
+    /* now and then it stops for breath, never with the player on its heels */
+    if ((o.restT -= dt) <= 0) {
+      if (o.restT < -1 || d < 7) o.restT = SS.rand(3.5, 5.5);
+      else { b.vx *= 0.8; b.vz *= 0.8; b.mode = ''; return; }
     }
-    if (o.t >= o.cap) return finishObjective(false);
+    b.mode = 'walk';
+    const q = o.way[o.at];
+    o.thinkT -= dt;
+    const cut = q && flat(q, p) < d - 1 && d < 13;                          /* its road leads past the player: think again */
+    if (!q || (cut && o.thinkT <= 0)) { o.thinkT = 0.5; fleeWay(o, b); }
+    const w = o.way[o.at];
+    if (!w) { b.vx *= 0.9; b.vz *= 0.9; return; }
+    const dx = w.x - b.x, dz = w.z - b.z, l = Math.hypot(dx, dz);
+    if (l < 1.2) { o.at++; return; }
+    const v = SS.bal('stage.bounty.speed', 9.6) * (d < 8 ? 1.12 : 1), k = Math.min(1, 9 * dt);
+    b.vx += (dx / l * v - b.vx) * k; b.vz += (dz / l * v - b.vz) * k;
+    b.yaw += SS.angDiff(Math.atan2(b.vx, b.vz), b.yaw) * Math.min(1, 12 * dt);
+  }
+  const tryWay = [];
+  function fleeWay(o, b) {
+    const from = nearCell(b);
+    let best = -1e9;
+    o.at = 0; o.way.length = 0;
+    for (let i = 0; i < 7; i++) {
+      const g = SS.pick(W.freeCells);
+      if (flat(g, b) < 12) continue;
+      route(from, g, null, tryWay);
+      if (tryWay.length < 2) continue;
+      /* far from the player at the end, and above all not through him on the way */
+      let near = 1e9;
+      for (let k = 1; k < tryWay.length; k++) near = Math.min(near, flat(tryWay[k], p));
+      const sc = Math.min(near, 14) * 3 + flat(g, p) + (flat(tryWay[1], p) > flat(b, p) ? 12 : 0);
+      if (sc > best) { best = sc; o.way.length = 0; for (let k = 1; k < tryWay.length; k++) o.way.push(tryWay[k]); }
+    }
+  }
+
+  /* ---------- robots that go out by themselves: the end of a wave is never a search ---------- */
+  function burn(b) {
+    if (!b || b.dead) return;
+    const y = b.fly ? b.y : 0.8;
+    SS.fx.sparks(b.x, y, b.z, 18, 0x9fefff, 7, 0.5); SS.fx.scrap(b.x, y, b.z, 8, 0x5d6272, 6, 0.15);
+    A.play('explode', 0.35);
+    B.remove(b);
+  }
+/* everything that is left stops where it stands and goes out, one after another */
+  let rest = false;
+  function burnAll() {
+    rest = true; burnT = 0.25; G.queue.length = 0; grpLeft = 0;
+    for (let i = 0; i < B.list.length; i++) { const b = B.list[i]; if (b !== hunter && b.type !== 'boss' && !b.dead) { b.stun = 9; b.runner = false; } }
+  }
+  /* the last few: far ones give out first, and after a while the near ones too */
+  function updateTail(dt) {
+    const n = foes();
+    if (rest) {
+      if ((burnT -= dt) > 0) return;
+      burnT = 0.08;
+      for (const b of B.list) if (!b.dead && b !== hunter && b.type !== 'boss') { burn(b); if (!obj && S.objective.progress < S.objective.goal) S.objective.progress++; return; }
+      return;
+    }
+    if (obj || G.queue.length || !n || n > SS.bal('stage.tail.count', 3)) { tailT = 0; return; }
+    tailT += dt;
+    if (tailT < SS.bal('stage.tail.secs', 11) || (burnT -= dt) > 0) return;
+    for (const b of B.list) {
+      if (b.dead || b === hunter || (flat(b, p) < 12 && tailT < SS.bal('stage.tail.near', 24))) continue;
+      if (tailT - dt < SS.bal('stage.tail.secs', 11) + 1) SS.hud.toast('The last ones burnt out', 2.5);
+      burn(b); burnT = 0.7;
+      if (S.objective.progress < S.objective.goal) S.objective.progress++;
+      return;
+    }
+  }
+
+  /* ---------- volatile robots: a beat after one dies it goes off ---------- */
+  const bangs = [];
+  for (let i = 0; i < 16; i++) bangs.push({ t: 0, x: 0, y: 0, z: 0 });
+  function armBang(b) {
+    for (const q of bangs) if (q.t <= 0) {
+      q.t = SS.bal('stage.volatile.fuse', 0.5); q.x = b.x; q.y = b.fly ? b.y : 0.7; q.z = b.z;
+      SS.fx.ring(b.x, 0.12, b.z, 0xff5a10, 0.6, SS.bal('stage.volatile.radius', 4), q.t);
+      return;
+    }
+  }
+  function updateBangs(dt) {
+    for (const q of bangs) {
+      if (q.t <= 0 || (q.t -= dt) > 0) continue;
+      q.t = 0;
+      const R = SS.bal('stage.volatile.radius', 4), dmg = SS.bal('stage.volatile.dmg', 70) * hpMul();
+      SS.fx.explosion(q.x, q.y, q.z, 1.2, 0xff8a2a); A.play('explode', 0.7);
+      for (let i = B.list.length - 1; i >= 0; i--) {
+        const b = B.list[i];
+        if (!b || b.dead || b.spawnT > 0.5) continue;
+        const by = b.fly ? b.y : b.y + b.def.mid, d = Math.max(0, Math.hypot(b.x - q.x, by - q.y, b.z - q.z) - b.r);
+        if (d < R) B.damage(b, dmg * (1 - 0.5 * d / R), b.x, by, b.z, false, 2);
+      }
+      const d = Math.hypot(p.x - q.x, p.y + 0.9 - q.y, p.z - q.z), reach = SS.bal('stage.volatile.playerRadius', 3.4);
+      if (d < reach) PL.hurt(SS.bal('stage.volatile.playerDmg', 22) * (1 - 0.6 * d / reach), q.x, q.z, 6);
+    }
+  }
+
+  /* ---------- blackout: the same four lights, the fog and the sky dome turned down. Nothing is rebuilt ---------- */
+  const dark = { k: 0, want: 0, lights: null, power: [], near: 34, far: 170, fog: null, sky: [], skyK: [] };
+  function gatherLights() {
+    dark.lights = W.scene.children.filter((o) => o.isLight);
+    dark.power = dark.lights.map((l) => l.intensity);
+    dark.fog = W.scene.fog.color.clone(); dark.near = W.scene.fog.near; dark.far = W.scene.fog.far;
+    dark.sky.length = 0;
+    W.scene.traverse((o) => { if (o.isMesh && o.material && o.material.isMeshBasicMaterial && o.material.side === THREE.BackSide) dark.sky.push(o); });
+    dark.skyK = dark.sky.map((o) => o.material.color.clone());
+  }
+  function applyDark(k) {
+    const l = 1 - k * SS.bal('stage.blackout.depth', 0.72);
+    for (let i = 0; i < dark.lights.length; i++) dark.lights[i].intensity = dark.power[i] * l;
+    for (let i = 0; i < dark.sky.length; i++) dark.sky[i].material.color.copy(dark.skyK[i]).multiplyScalar(1 - 0.8 * k);
+    const f = W.scene.fog;
+    f.color.copy(dark.fog).multiplyScalar(1 - 0.8 * k);
+    f.near = dark.near + (SS.bal('stage.blackout.near', 6) - dark.near) * k; f.far = dark.far + (SS.bal('stage.blackout.far', 46) - dark.far) * k;
+    if (W.renderer) W.renderer.setClearColor(f.color);
+  }
+  function updateDark(dt) {
+    if (dark.k === dark.want) return;
+    if (dark.k === 0) { if (!W.scene || !W.scene.fog) return; gatherLights(); }
+    dark.k = SS.clamp(dark.k + (dark.want > dark.k ? dt / 1.4 : -dt / 1.4), 0, 1);
+    applyDark(dark.k);
+  }
+  /* the lights back on at once: a new run, the title, the 1v1 arena (game.js calls it before the layout may change) */
+  ST.lightsOn = function () { dark.want = 0; if (dark.k > 0 && dark.lights) { dark.k = 0; applyDark(0); } };
+
+  const LATE = { jammers: 'The jammers are overheating: 20 seconds', hold: 'The pad is losing power: 20 seconds', escort: 'The cart is running dry: 20 seconds', elites: 'The elites pull out in 20 seconds' };
+  function updateObjective(dt) {
+    const o = obj, ob = S.objective;
+    o.t += dt;
+    if (RUN[o.kind](o, ob, dt)) return finishObjective(o.kind !== 'bounty' || o.paid > 0);
+    if (!o.warned && LATE[o.kind] && o.t >= o.cap - 20) { o.warned = true; SS.hud.toast(LATE[o.kind], 3); }
+    if (o.cap && o.t >= o.cap) return finishObjective(false);
     /* robots keep coming until it is done (in groups: updateGround) */
     if (queued(false) === 0) G.queue.push.apply(G.queue, groundOnly(G.wave, SS.bal('stage.refill', 0.6)));
   }
@@ -200,6 +599,7 @@
   /* ---------- the King's visits (when: here; how: king.js) ---------- */
   const canHunt = () => !!(SS.king && SS.king.leave);
   const huntsIn = (n) => {
+    if (n > 5 && !card.hunts) return false;
     const all = SS.bal('boss.huntWavesBy.' + G.diff, G.diff === 'chill' ? [[4], [3, 4]] : SS.balance.boss.huntWaves);
     const w = all[n > 5 ? 1 : 0] || [];
     return canHunt() && w.indexOf((n - 1) % 5 + 1) >= 0;
@@ -264,6 +664,12 @@
     const w = SS.balance.waves, cost = w.cost, from = w.from, squad = w.squad.drone;
     const coop = players() > 1 ? w.coop : 1;
     let budget = Math.round((w.budget[0] + n * w.budget[1]) * G.D.budget * coop * (scale || 1));
+    if (pace.weak && kind !== 'boss') {             /* weak ones only: a swarm, or the crowd beside an elite or a runner */
+      const c = twist === 'swarm' ? SS.bal('stage.swarm.count', [16, 1]) : SS.bal('stage.crowd.count', [5, 0.35]);
+      const num = Math.round((c[0] + c[1] * n) * Math.max(0.8, G.D.budget) * coop * (kind === 'more' ? 0.45 : 1)), out = [];
+      for (let i = 0; i < num; i++) out.push('scuttler');
+      return out;
+    }
     const groups = [], count = { drone: 0, zapper: 0, bruiser: 0 };
     const add = (type, num) => {
       const g = [];
@@ -285,7 +691,7 @@
       }
       add('bruiser', 1);
     } else {
-      if (kind === 'boss') budget = Math.round(budget * SS.bal('stage.bossEscort', 0.45));
+      if (kind === 'boss') budget = Math.round(budget * SS.bal('stage.bossEscort', G.wave >= 10 ? 0.25 : 0.45));
       /* a new kind of robot is always shown off in the first waves it can appear */
       if (kind !== 'boss' && kind !== 'more') {
         if (n >= from.drone) add('drone', squad[0]);
@@ -311,7 +717,16 @@
         add(type, type === 'drone' ? Math.min(squadSize(), maxDrones - count.drone, Math.max(squad[0], Math.floor(budget / cost.drone))) : 1);
       }
       for (let i = groups.length - 1; i > 0; i--) { const j = (Math.random() * (i + 1)) | 0, t = groups[i]; groups[i] = groups[j]; groups[j] = t; }
-      if (kind === 'boss') groups.unshift(['boss']);
+      if (twist === 'henchmen' && kind !== 'boss') {      /* the pack: pairs of them, first and again half way */
+        for (let i = groups.length - 1; i >= 0; i--) if (groups[i][0] === 'bruiser') groups.splice(i, 1);
+        const pairs = kind === 'more' ? 1 : 2 + Math.floor(n / 9), gap = Math.ceil(groups.length / pairs);
+        for (let i = pairs - 1; i >= 0; i--) groups.splice(i * gap, 0, ['bruiser', 'bruiser']);
+      }
+      if (kind === 'boss') {
+        /* king.js calls his henchmen himself; a number here adds more to his crowd */
+        for (let i = Math.min(3, SS.bal('stage.bossHenchmen', 0)); i > 0; i--) groups.splice(Math.min(groups.length, 2 + i * 2), 0, ['bruiser']);
+        groups.unshift(['boss']);
+      }
     }
     return [].concat.apply([], groups);
   }
@@ -325,7 +740,7 @@
     if (!S.loop) c = Math.min(c, byDiff('stage.pressureMax', 6, 10, 99));
     /* while the King walks the yard he is the pressure: his crowd thins to make room for dodging him */
     if (hunter) c *= SS.bal('stage.hunt.escort', 0.5);
-    return Math.max(2, Math.round(c * coopMul()));
+    return Math.max(2, Math.min(pace.cap > 1 ? SS.bal('stage.crowdMax', 15) : 99, Math.round(c * pace.cap * coopMul())));
   }
   const droneFloor = () => Math.round(byDiff('stage.drones', 3, 5, 7) * coopMul());
   const groundAlive = () => { let n = 0; for (const b of B.list) if (!b.dead && !b.fly && b.type !== 'boss') n++; return n; };
@@ -347,18 +762,22 @@
     if (G.spawnT > 0) return;
     if (grpLeft > 0) {
       if ((grpT -= dt) > 0 || ground >= cap) return;
-      const i = G.queue.findIndex((t) => t !== 'drone');
+      /* henchmen come in pairs, never as a wall of them */
+      let big = 0;
+      for (const b of B.list) if (!b.dead && b.type === 'bruiser') big++;
+      const room = big < byDiff('stage.henchmenAtOnce', 2, 3, 4);
+      const i = G.queue.findIndex((t) => t !== 'drone' && (room || t !== 'bruiser'));
       if (i < 0) { grpLeft = 0; return; }
       const type = G.queue.splice(i, 1)[0];
       const q = { x: grpAt.x + SS.rand(-1.6, 1.6), z: grpAt.z + SS.rand(-1.6, 1.6) };
       W.resolveCircle(q, 1.3, 0);
       const clear = W.heightAt(q.x, q.z) === 0;
-      B.spawn(type, clear ? q.x : grpAt.x, clear ? q.z : grpAt.z, { hpMul: hpMul() });
+      B.spawn(type, clear ? q.x : grpAt.x, clear ? q.z : grpAt.z, { hpMul: hpMul() * pace.hp, tier: pace.tier });
       grpLeft--; grpT = 0.25;
       return;
     }
     const waiting = queued(false);
-    if (!waiting || ground > half || lowT < SS.bal('stage.group.lull', 3.6)) return;
+    if (!waiting || ground > half || lowT < SS.bal('stage.group.lull', 3.6) * pace.lull) return;
     /* an objective wave keeps its beat; a plain wave with an empty floor need not wait it out */
     if (groupT > 0 && !(ground === 0 && !obj)) return;
     grpLeft = Math.min(half, cap - ground, waiting);
@@ -366,15 +785,16 @@
     grpAt = spawnSpot(14);
     grpT = 0; lowT = 0;
     const gap = byDiff('stage.group.gap', [8, 10], [6, 8], [6, 7]);
-    groupT = SS.rand(gap[0], gap[1]);
+    groupT = SS.rand(gap[0], gap[1]) * pace.lull;
   }
 
   /* out of the player's lap; on the hold objective the pad draws them */
   function spawnSpot(min) {
     let f = W.randomFree(p.x, p.z, min);
-    if (obj && obj.kind === 'hold') for (let i = 0; i < 4; i++) {
+    const at = obj && (obj.kind === 'hold' ? obj.pad : obj.kind === 'escort' ? obj.cart : null);
+    if (at) for (let i = 0; i < 8; i++) {
       const g = W.randomFree(p.x, p.z, 12);
-      if (flat(g, obj.pad) < flat(f, obj.pad) && flat(g, obj.pad) > 8) f = g;
+      if (flat(g, at) < flat(f, at) && flat(g, at) > 7) f = g;
     }
     return f;
   }
@@ -399,6 +819,7 @@
   /* the sky: the wave's own squads first, then fresh ones whenever fewer than the floor are up and the fight is still on */
   function updateSky(dt) {
     droneT -= dt;
+    if (!pace.sky && !queued(true)) return;
     if (droneT > 0 || G.spawnT > 0 || G.wave < SS.balance.waves.from.drone) return;
     const floor = droneFloor(), up = dronesAlive(), squad = SS.balance.waves.squad.drone;
     const most = S.objective.kind === 'raid' && !hunter ? Math.max(floor + 3, SS.bal('stage.raidAir', 12))
@@ -423,40 +844,63 @@
     spawnSquad(num);
   }
 
+  /* what a twist or an objective does to the pace of the wave */
+  function setPace() {
+    const k = card.kind;
+    pace.hp = 1; pace.tier = undefined; pace.cap = 1; pace.lull = 1; pace.sky = true; pace.weak = false;
+    if (twist === 'swarm') { pace.hp = SS.bal('stage.swarm.hp', 0.3); pace.tier = 0; pace.cap = SS.bal('stage.swarm.crowd', 1.7); pace.lull = 0.3; pace.sky = false; pace.weak = true; }
+    else if (twist === 'volatile') pace.hp = SS.bal('stage.volatile.hp', 0.8);
+    if (k === 'stand') { pace.cap = SS.bal('stage.stand.crowd', 1.7); pace.lull = 0.3; pace.hp *= SS.bal('stage.stand.hp', 0.65); }
+    else if (k === 'hold' || k === 'escort') { pace.lull *= SS.bal('stage.hold.lull', 1); pace.hp *= SS.bal('stage.hold.hp', 0.6); pace.cap = byDiff('stage.hold.crowd', 0.6, 0.7, 0.9); }
+    else if (k === 'bounty' || k === 'elites') { pace.weak = true; pace.hp = SS.bal('stage.crowd.hp', 0.45); pace.tier = 0; pace.cap = 0.6; pace.sky = false; }
+  }
+  const PLACE = {
+    jammers: placeJammers, hold: placePad, escort: placeCart,
+    bounty: () => ({ kind: 'bounty', t: 0, goal: SS.bal('stage.bounty.count', 3), bot: null, nextT: 2.5, done: 0, paid: 0, share: 0, left: 0, hurry: false, way: [], at: 0, restT: 5, thinkT: 0, reel: 0, trip: 0, sec: -1, tag: '', state: -1 }),
+    stand: () => ({ kind: 'stand', t: 0, goal: SS.bal('stage.stand.secs', 70), said: 0, last: false }),
+    elites: () => ({ kind: 'elites', t: 0, goal: SS.bal('stage.elite.count', 4), up: [], sent: 0, down: 0, nextT: 1.5, types: shuffle(['zapper', 'bruiser', 'scuttler', 'zapper']), cap: SS.bal('stage.elite.cap', 115), warned: false })
+  };
+  const LABEL = { boss: 'Scrap the Junk King', raid: 'Drone raid: shoot them down', jammers: 'Smash the jammers', hold: 'Get on the pad', clear: 'Scrap every robot',
+    escort: 'Go to the cart', bounty: 'Bounty hunt', stand: 'Last stand: stay alive', elites: 'Elite duel: scrap the gold ones' };
+  const TWIST_LABEL = { swarm: 'Swarm: scrap every robot', henchmen: 'Henchmen: scrap every robot', volatile: 'Volatile: scrap them from afar' };
+
   function startWave(n) {
-    const U = SS.hud, w = SS.balance.waves;
+    const U = SS.hud, w = SS.balance.waves, last = FINAL(), final = n === last && !G.endless;
     /* a King still on his way out of the last wave is gone by now */
     if (hunter) removeHunter();
     G.wave = n; G.waveState = 'fight'; G.odDropped = false; S.phase = 'fight'; S.loop = Math.floor((n - 1) / 5);
-    obj = null; huntT = -1; huntDue = false; waveT = 0; S.marker = null;
+    obj = null; huntT = -1; huntDue = false; waveT = 0; S.marker = null; tailT = 0; burnT = 0; winT = 0; rest = false;
     groupT = 0; lowT = 9; grpLeft = 0; droneT = 0; extra = 0; mop = false;
-    const order = S.loop ? w.objectives : SS.bal('waves.firstLoop', ['clear', 'clear', 'jammers', 'raid', 'boss']);
-    let kind = order[(n - 1) % order.length];
-    if (kind === 'jammers') obj = placeJammers();
-    else if (kind === 'hold') obj = placePad();
-    if (!obj && kind !== 'raid' && kind !== 'boss') kind = 'clear';      /* no props to build it from: a plain clear */
+    const loop1 = SS.bal('waves.firstLoop', ['clear', 'clear', 'jammers', 'raid', 'boss']);
+    card = n <= loop1.length ? (played[n] = { id: 'first' + n, kind: loop1[n - 1], hunts: true }) : n % 5 === 0 ? (played[n] = { id: 'boss', kind: 'boss' }) : drawCard(n);
+    twist = card.twist || '';
+    let kind = card.kind;
+    if (PLACE[kind]) obj = PLACE[kind]();
+    if (!obj && PLACE[kind]) { kind = 'clear'; card = PLAIN; twist = ''; }      /* no props to build it from: a plain clear */
+    S.card = card.id; S.twist = twist;
+    setPace();
+    dark.want = twist === 'blackout' ? 1 : 0;
     stockBarrels();
-    S.hunting = kind !== 'boss' && huntsIn(n);
+    S.hunting = kind !== 'boss' && !(G.diff !== 'hard' && obj && (obj.kind === 'hold' || obj.kind === 'escort')) && huntsIn(n);
     const q = compose(n, kind);
     /* every ordinary wave has a few feet on the ground, whatever the budget bought */
-    if (kind !== 'boss') for (let k = q.filter((t) => t !== 'drone').length; k < SS.bal('stage.minGround', 5); k++) q.push('scuttler');
+    if (kind !== 'boss' && !pace.weak) for (let k = q.filter((t) => t !== 'drone').length; k < SS.bal('stage.minGround', 5); k++) q.push('scuttler');
     G.queue = q; G.spawnT = 1.3;
     const cap = w.maxAlive[I.isTouch ? 'touch' : 'desktop'];
     G.maxAlive = Math.min(cap[2], Math.round(cap[0] + cap[1] * n));
     const ob = S.objective;
     ob.kind = kind; ob.goal = obj ? obj.goal : q.length; ob.progress = 0;
-    ob.label = kind === 'boss' ? 'Scrap the Junk King' : kind === 'raid' ? 'Drone raid: shoot them down' :
-      kind === 'jammers' ? 'Smash the jammers' : kind === 'hold' ? 'Get on the pad' : 'Scrap every robot';
-    const task = kind === 'boss' ? 'The Junk King is awake' : kind === 'raid' ? 'Drone raid! Look up and keep moving' :
+    ob.label = !obj && kind === 'clear' && TWIST_LABEL[twist] || LABEL[kind];
+    const task = kind === 'boss' ? (final ? 'The final showdown. Beat the Junk King and the yard is yours' : 'The Junk King is awake') : card.say ? card.say : kind === 'raid' ? 'Drone raid! Look up and keep moving' :
       kind === 'jammers' ? 'Smash the ' + ob.goal + ' jammers. Robots keep coming until they are down' :
       kind === 'hold' ? 'Hold the marked pad for ' + ob.goal + ' seconds' : q.length + ' bots incoming';
     let sub = task;
     const got = WP.unlock(n);
     if (got) {
       sub = 'New weapon: ' + got.full + ' (key ' + (G.WEAPONS.indexOf(got) + 1) + ')'; A.play('power');
-      if (kind !== 'clear') U.toast(task, 6);
-    }
-    U.banner('Wave ' + n, sub);
+      if (kind !== 'clear' || twist) U.toast(task, 6);
+    } else if (n > 5) U.toast(task, 5);
+    U.banner(final ? 'Final wave' : 'Wave ' + n + (n <= last && !G.endless ? ' of ' + last : ''), sub);
     A.play(kind === 'boss' ? 'boss' : 'wave');
     A.setIntensity(Math.min(1, n / 8) + (kind === 'boss' ? 0.3 : 0));
     SS.emit('wave', n, kind === 'boss');
@@ -576,7 +1020,7 @@
   }
 
   function payFlow(kind) {
-    if (clock - paidAt < SS.bal('stage.flow.every', 1.5)) return;
+    if (clock - paidAt < SS.bal('stage.flow.every', 1.5) || ST.noHeal()) return;
     const gain = Math.min(byDiff('stage.flow.heal', 6, 4, 2), byDiff('stage.flow.cap', 100, 75, 60) - p.hp);
     if (gain <= 0) return;
     paidAt = clock; p.hp += gain;
@@ -601,6 +1045,15 @@
     G.kills++; G.streak += flow ? 2 : 1; G.comboT = 3.5;
     if (flow) payFlow(flow);
     if (b === hunter) hunter = null; else if (!obj) ob.progress++;
+    if (twist === 'volatile' && b.type !== 'boss') armBang(b);
+    if (b.runner && obj && obj.kind === 'bounty') {
+      const pay = SS.bal('stage.bounty.score', 120) * G.wave;
+      obj.paid++; G.score += pay; A.play('power');
+      SS.hud.toast('Bounty +' + pay.toLocaleString('en-US'), 2.5);
+      const left = WP.needs();
+      if (left.length) dropAt(SS.pick(left), b.x + 1, b.z);
+      dropAt('health', b.x - 1, b.z);
+    }
     G.mult = Math.min(8, 1 + Math.floor(G.streak / 3));
     G.score += b.def.score * G.mult;
     SS.emit('kill', b);
@@ -616,7 +1069,14 @@
       for (const kind of SS.balance.boss.reward.kill) if (kind === 'kit' && !dropAt('kit', b.x, b.z + 1.5)) said = giveKit() || said;
       if (said) SS.hud.toast("The King's parts: " + said, 3);
       PL.shake(0.5);
+      burnAll();                                 /* without him his crowd drops: no search for stragglers */
+      if (G.wave === FINAL() && !G.endless && G.win) { winT = SS.bal('stage.winAfter', 3.6); p.safeT = Math.max(p.safeT || 0, winT + 1); }
       return;
+    }
+    /* the gun in hand is nearly dry: this one drops what it eats */
+    const gun = G.WEAPONS[G.ws.index];
+    if (gun && gun.ammo && need.indexOf(gun.ammo) >= 0 && G.ws.ammo[gun.ammo] < gun.max * SS.bal('stage.lastAmmo.share', 0.25) && clock - hadLast > SS.bal('stage.lastAmmo.every', 7)) {
+      hadLast = clock; dropAt(gun.ammo, b.x, b.z); return;
     }
     const r = Math.random(), hc = p.hp < D.lowHp ? D.healthChanceLow : D.healthChance;
     if (r < hc) dropAt('health', b.x, b.z);
@@ -657,8 +1117,15 @@
     const boxed = placeCrate();
     G.breakT = boxed ? SS.bal('stage.crateBreather', 9) : SS.bal('stage.breather', 6);
     supplyAt = boxed ? -1e9 : G.breakT - SS.bal('stage.supplyAfter', 2.6);
-    SS.hud.banner('Wave ' + G.wave + ' cleared', 'Bonus +' + bonus.toLocaleString('en-US'));
-    SS.hud.toast(boxed ? 'Supply crate: shoot it or punch it. Its upgrade kit goes into the gun you hold'
+    /* every fifth wave is a milestone: how far the run has come, and a full rack */
+    const last = FINAL(), kings = Math.round((last - G.wave) / 5), mile = G.wave % 5 === 0;
+    if (mile) for (const w of G.WEAPONS) if (w.ammo && G.wave >= w.unlock) for (let k = SS.bal('stage.milestoneAmmo', 2); k > 0; k--) WP.give(w.ammo);
+    dark.want = 0;
+    if (winT > 0) SS.hud.banner('The Junk King is scrap', 'The yard is yours');
+    else if (mile && !G.endless && kings > 0) SS.hud.banner('Sector ' + G.wave / 5 + ' of ' + last / 5 + ' secured', (kings === 1 ? 'One more King' : kings + ' more Kings') + ' to beat. Ammo topped up');
+    else SS.hud.banner('Wave ' + G.wave + ' cleared', 'Bonus +' + bonus.toLocaleString('en-US'));
+    if (winT > 0) SS.hud.toast('All ' + last + ' waves beaten', 4);
+    else SS.hud.toast(boxed ? 'Supply crate: shoot it or punch it. Its upgrade kit goes into the gun you hold'
       : 'Supply on the way. The upgrade kit goes into the gun you hold', boxed ? 6 : supplyAt > 0 ? G.breakT - supplyAt : 2);
     A.play('clear'); A.setIntensity(0.1);
     SS.emit('waveClear', G.wave);
@@ -671,8 +1138,17 @@
     if (obj && obj.kind === 'jammers') {
       let bd = 1e9;
       for (const j of obj.list) { if (gone(j)) continue; const d = flat(j, p); if (d < bd) { bd = d; at = j; label = 'Jammer'; } }
-    } else if (obj) {
-      if (!obj.inside) { at = obj.pad; label = 'Hold'; }
+    } else if (obj && obj.kind === 'hold') { if (obj.state === 'away' || !obj.state) { at = obj.pad; label = 'Hold'; }
+    } else if (obj && obj.kind === 'escort') { if (obj.state !== 'run') { at = obj.cart; label = 'Cart'; }
+    } else if (obj && obj.kind === 'bounty') { if (obj.bot && !(obj.bot.spawnT > 0)) {
+        const sec = Math.ceil(obj.left);
+        if (sec !== obj.sec) { obj.sec = sec; obj.tag = 'Bounty ' + sec + ' s'; }
+        at = obj.bot; label = obj.tag;
+      }
+    } else if (obj && obj.kind === 'elites') {
+      let bd = 1e9;
+      for (const b of obj.up) { const d = flat(b, p); if (d < bd) { bd = d; at = b; label = 'Elite'; } }
+    } else if (obj) { /* nothing to walk to */
     } else if (crate) { at = crate; label = 'Supply'; }
     if (!at) { S.marker = null; return; }
     marker.x = at.x; marker.y = at.y || 0; marker.z = at.z; marker.label = label;
@@ -691,7 +1167,10 @@
     Object.assign(S, { phase: 'fight', leg: 0, loop: 0, run: null, marker: null, respawn: null, hunting: false });
     supplied = true; G.breakT = 0;
     crate = null; obj = null; hunter = null; barrels = []; pads = [];
-    clock = 0; airT = 0; paidAt = -9; flowTold = 0; byMate = null;
+    clock = 0; airT = 0; paidAt = -9; flowTold = 0; byMate = null; hadLast = -99; blockSaid = -99; winT = 0;
+    bag = shuffle(CARDS.slice()); played = []; card = PLAIN; twist = '';
+    for (const q of bangs) q.t = 0;
+    ST.lightsOn();
     W.setZone(0);
     layPads();
     startWave(1);
@@ -703,6 +1182,8 @@
     if (hunter && B.list.indexOf(hunter) < 0) { hunter = null; S.hunting = false; }
     /* a crate broken by something that did not call back (a blast, say) still pays out */
     if (crate && gone(crate)) openCrate();
+    updateDark(dt); updateBangs(dt);
+    if (winT > 0 && (winT -= dt) <= 0 && p.alive !== false) { winT = 0; G.win(); return; }
     if (S.phase === 'fight') {
       waveT += dt;
       if (obj) updateObjective(dt);
@@ -714,12 +1195,19 @@
         updateGround(dt);
         updateSky(dt);
         /* a wave that would be over almost before it began gets a second group */
-        if (!obj && !queued(false) && !queued(true) && groundAlive() <= 1 && extra < SS.bal('stage.extraGroups', 2) &&
-            waveT > 2 && waveT < SS.bal('stage.minSecs', 28)) {
+        if (!obj && !queued(false) && !queued(true) && groundAlive() <= 1 && extra < (G.wave > 5 ? SS.bal('stage.extraGroupsLate', 4) : SS.bal('stage.extraGroups', 2)) &&
+            !mop && waveT > 2 && waveT < (G.wave > 5 ? SS.bal('stage.minSecsLate', 52) : SS.bal('stage.minSecs', 28))) {
           const more = groundOnly(G.wave, SS.bal('stage.second', 0.6));
           extra++; G.queue.push.apply(G.queue, more); newGoal(more.length);
         }
       }
+      /* a plain wave that drags on calls nobody new: from here the ones on the floor are the last */
+      if (!obj && !mop && S.objective.kind !== 'boss' && waveT > SS.bal('stage.maxSecs', 82)) {
+        mop = true;
+        const cutN = G.queue.length; G.queue.length = 0; grpLeft = 0;
+        if (cutN) { S.objective.goal = Math.max(1, S.objective.goal - cutN); SS.hud.toast('No more are coming. Finish these', 2.5); }
+      }
+      updateTail(dt);
       if (!obj && !G.queue.length && foes() === 0) endWave();
     } else {
       G.breakT -= dt;
@@ -728,6 +1216,8 @@
     }
     updateMarker();
   };
+
+  ST.clock = () => clock;
 
   /* co-op: the host's stage state for everyone else, and applying it on a guest */
   ST.snapshot = function () {

@@ -13,6 +13,9 @@
   /* the balance table wins wherever it has the number (contract 17.1): one set of difficulty rows for every module */
   if (SS.balance && SS.balance.diffs) for (const k in DIFFS) Object.assign(DIFFS[k], SS.balance.diffs[k]);
   G.D = DIFFS.normal;
+  /* how far armour creeps back by itself, by difficulty: G.update holds it down while the hold pad is being held */
+  const CREEP = {};
+  for (const k in DIFFS) CREEP[k] = DIFFS[k].regenFloor;
 
   /* ---------- what the robots know about their target ---------- */
   const ctx = G.ctx = {
@@ -37,6 +40,7 @@
   G.resetAttract = function () {
     if (SS.duel && SS.duel.active && SS.duel.end) SS.duel.end('leave');       /* lead: also a practice walk of the arena ends here */
     SS.net.leave();
+    SS.stage.lightsOn();
     layout('yard');
     SS.mates.clear();
     B.clear(); PK.clear(); F.clear(); WP.clear(); SS.props.clear(); SS.grapple.reset();
@@ -57,19 +61,63 @@
     const ws = G.ws;
     if (SS.net.mode === 'duel' || (SS.duel && SS.duel.active) || !ws) return;
     waveStart = { wave: n, diff: G.diff, score: G.score, kills: G.kills, shots: G.shots, hits: G.hits,
-      level: ws.level.slice(), mag: ws.mag.slice(), ammo: Object.assign({}, ws.ammo), index: ws.index };
+      plan: SS.stage.plan(), level: ws.level.slice(), mag: ws.mag.slice(), ammo: Object.assign({}, ws.ammo), index: ws.index };
   });
-  G.canRetry = () => !!waveStart && waveStart.diff === G.diff && (G.diff === 'chill' || G.diff === 'normal') && !tried.has(waveStart.wave);
+  /* ---------- the end of the run: wave stage.finalWave is beaten (stage.js calls this) ----------
+     The ordinary results screen comes up in other words, and its first button plays on: endless waves from there. */
+  G.won = false; G.endless = false;
+  G.win = function () {
+    if (G.mode !== 'play' || G.won || G.endless) return;
+    G.won = true;
+    /* the same door as a death, with the winner's sound in place of the loser's */
+    const play = A.play;
+    A.play = (name, vol) => (name === 'over' ? play('medal', 1) : play(name, vol));
+    try { G.onGameOver(); } finally { A.play = play; }
+    SS.emit('win', G.wave);
+  };
+  function playOn() {
+    G.won = false; G.endless = true; G.mode = 'play'; ctx.attack = true;
+    p.hp = 100; p.safeT = Math.max(p.safeT || 0, 3);
+    U.banner('Endless', 'No finish line now. How far can you get?');
+    return true;
+  }
+  /* main.js fills the results screen in and shows it; before it is painted the words are put right (a win, or how far it was) */
+  function dressOver() {
+    const el = (id) => document.getElementById(id), scr = el('screen-over');
+    if (!scr || scr.hidden) return;
+    const set = (id, text) => { const n = el(id); if (n && n.textContent !== text) n.textContent = text; };
+    const btn = el('btn-retry'), last = SS.stage.finalWave(), name = G.DIFFS[G.diff] ? G.DIFFS[G.diff].name : '';
+    set('over-title', G.won ? 'You win!' : 'Scrapped!');
+    if (btn && btn.firstElementChild) btn.firstElementChild.textContent = G.won ? 'Keep going: endless' : 'Try this wave again';
+    if (G.won) {
+      set('over-line', 'All ' + last + ' waves of ' + name + ' beaten. The Junk King is scrap and the yard is yours.');
+      set('over-keys', 'Enter: keep going, endless. R: new run.');
+    } else {
+      const left = last - G.wave, line = el('over-line');
+      if (G.endless) set('over-line', 'You beat all ' + last + ' waves of ' + name + ' and lasted until wave ' + G.wave + '.');
+      else if (line && left >= 0 && line.textContent.indexOf('finish') < 0) line.textContent += left ? ' ' + left + (left === 1 ? ' wave' : ' waves') + ' short of the finish.' : ' That was the final wave: the finish.';
+    }
+    const t = Math.floor(SS.stage.clock());
+    if (G.endless) set('over-time', Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'));
+  }
+  if (typeof MutationObserver !== 'undefined' && document.getElementById('screen-over')) {
+    new MutationObserver(dressOver).observe(document.getElementById('screen-over'), { attributes: true, attributeFilter: ['hidden'] });
+  }
+
+  G.canRetry = () => G.won || !!waveStart && waveStart.diff === G.diff && (G.diff === 'chill' || G.diff === 'normal') && !tried.has(waveStart.wave);
   G.retryWave = function () {
     if (!G.canRetry()) return false;
+    if (G.won) return playOn();
     const s = waveStart;
     tried.add(s.wave);
-    G.start(s.diff, undefined, s);
+    const endless = G.endless;
+    G.start(s.diff, undefined, s, endless);
     return true;
   };
   /* a fresh run is standing at wave 1: move it to the saved wave through the stage's own door, then hand back what the player had */
   function resumeWave(s) {
     const ws = G.ws;
+    SS.stage.replan(s.plan);
     if (s.wave > 1) { G.wave = s.wave - 1; G.stage.phase = 'arrive'; SS.stage.skip(); }
     Object.assign(G, { score: s.score, kills: s.kills, shots: s.shots, hits: s.hits });
     for (let i = 0; i < s.level.length; i++) while (ws.level[i] < s.level[i] && WP.upgrade(i)) { /* one mark at a time */ }
@@ -93,8 +141,10 @@
     return aim + ' aims. Shoot the glowing weak points. ' + sprint + ' sprints, ' + slide + ' slides.';
   }
 
-  G.start = function (diff, joinId, again) {   /* joinId: the host whose game this is (net.js). again: a saved wave start */
+  G.start = function (diff, joinId, again, endless) {   /* joinId: the host whose game this is (net.js). again: a saved wave start */
     if (!again) { tried.clear(); waveStart = null; }
+    G.won = false; G.endless = !!endless;
+    SS.stage.lightsOn();
     G.diff = diff; G.D = DIFFS[diff];
     SS.net.prepare();
     layout('yard');
@@ -125,7 +175,8 @@
   G.startDuel = function (info) {         /* net.js, through main.js: { foe: the opponent's mate, spawn: my spawn's index } */
     const D = SS.duel;
     if (D.active) D.end('restart');
-    G.diff = 'normal'; G.D = DUEL_D;
+    G.diff = 'normal'; G.D = DUEL_D; G.won = G.endless = false;
+    SS.stage.lightsOn();
     layout('arena');
     B.clear(); PK.clear(); F.clear(); SS.props.clear(); W.resetFlow(); U.reset();
     W.setZone(0);
@@ -176,6 +227,7 @@
   G.update = function (dt) {
     if (SS.net.mode === 'duel' || (SS.duel && SS.duel.active && SS.duel.practice)) return duelTick(dt);   /* lead: a practice walk of the arena has no net session */
     const N = SS.net, guest = N.guest();
+    if (CREEP[G.diff] !== undefined) G.D.regenFloor = SS.stage.noHeal() ? 0 : CREEP[G.diff];
     if (N.isDown()) N.downTick(dt);
     else PL.update(dt);            /* look, move (the grapple hooks in here) */
     PL.basis();                    /* refresh G.view */
@@ -220,7 +272,7 @@
     const cam = W.camera;
     if (ctx.attack) {
       ctx.attack = false;
-      F.explosion(p.x, p.y + 1.1, p.z, 1.6, 0x39e6ff); F.scrap(p.x, p.y + 1.1, p.z, 26, [0x39e6ff, 0x2c3050, 0xe8f0ff], 8, 0.24);
+      if (!G.won) F.explosion(p.x, p.y + 1.1, p.z, 1.6, 0x39e6ff); if (!G.won) F.scrap(p.x, p.y + 1.1, p.z, 26, [0x39e6ff, 0x2c3050, 0xe8f0ff], 8, 0.24);
       deathA = p.yaw + Math.PI / 2;
     }
     ctx.targets = null;

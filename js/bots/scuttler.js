@@ -249,6 +249,18 @@
       armor.add(g, i % 2 ? plate2 : plate, new THREE.Matrix4().makeTranslation(0, p.y, p.z));
     }
 
+    /* ===== the Heavy (tier 2; bots.js shows this part): two tall furnace vents raked back over the shell and a ram of teeth under the eye ===== */
+    const heavy = body.part('heavy', 0, -PY, 0), ember = K.glow(0xffa22a), emberHot = K.glow(0xffe9b0);
+    for (const s of [-1, 1]) {
+      const a = [s * 0.27, 0.72, -0.12], b = [s * 0.42, 1.34, -0.46], at = (t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+      heavy.add(rod(a, at(0.45), 0.105, 0.085, 7), iron); heavy.add(rod(at(0.45), at(0.9), 0.066, 0.05, 6), ember); heavy.add(rod(at(0.88), at(1.1), 0.075, 0.09, 7), iron2);
+      heavy.add(rod(at(1.09), at(1.13), 0.07, 0.05, 6), emberHot);
+      for (const q of [0.55, 0.72]) heavy.add(rod(at(q), at(q + 0.05), 0.084, 0.084, 7), black);
+      heavy.add(rod([s * 0.12, 0.34, 0.5], [s * 0.17, 0.42, 0.86], 0.05, 0.004, 5), chrome); heavy.add(rod([s * 0.3, 0.4, 0.42], [s * 0.44, 0.5, 0.74], 0.05, 0.004, 5), chrome);
+      heavy.add(rod([s * 0.44, 0.62, 0.1], [s * 0.47, 0.6, -0.3], 0.03, 0.03, 5), ember);                       /* a hot seam along each side */
+    }
+    heavy.node.visible = false;
+
     /* ===== legs: thigh (two link plates and a ram) and shin (a blade with a guard and a steel spike) ===== */
     LEGS.forEach((L, i) => {
       const R = new THREE.Matrix4().makeRotationY(Math.atan2(-L.dz, L.dx));

@@ -34,6 +34,10 @@
       const A2 = Math.pow(10, q / 40), r = 2 * Math.sqrt(A2) * Math.sin(w) / Math.SQRT2, m = A2 - 1, p = A2 + 1, z = p + m * c + r;
       return [A2 * (p - m * c + r) / z, 2 * A2 * (m - p * c) / z, A2 * (p - m * c - r) / z, -2 * (m + p * c) / z, (p + m * c - r) / z];
     }
+    if (type === 'pk') {                              /* a bell at f: q is the gain in dB */
+      const A2 = Math.pow(10, q / 40), a = Math.sin(w) / 1.6, a1 = 1 + a / A2;
+      return [(1 + a * A2) / a1, -2 * c / a1, (1 - a * A2) / a1, -2 * c / a1, (1 - a / A2) / a1];
+    }
     if (type === 'lp') { b1 = 1 - c; b0 = b2 = b1 / 2; }
     else if (type === 'hp') { b1 = -(1 + c); b0 = b2 = -b1 / 2; }
     else { b0 = al; b1 = 0; b2 = -al; }
@@ -109,7 +113,8 @@
   const SAMPLES = {
     /* [file, the millisecond of the file where the part strikes: that moment is put where the hands do it] */
     pistol_shot: [['pistol_shot_1', 3], ['pistol_shot_2', 3], ['pistol_shot_3', 3]],
-    smg_shot: [['smg_shot_1', 3], ['smg_shot_2', 3], ['smg_shot_3', 3]],
+    pistol_heavy: [['pistol_heavy_1', -1, 0.9], ['pistol_heavy_2', -1, 0.9]],       /* -1: found in the file itself (and so many ms after it) */
+    smg_snap: [['smg_snap_1', -1], ['smg_snap_2', -1], ['smg_snap_3', -1], ['smg_snap_4', -1], ['smg_snap_5', -1]],
     shotgun_shot: [['shotgun_shot_1', 5], ['shotgun_shot_2', 4]],
     rail_shot: [['rifle_heavy_shot_1', 4], ['rifle_heavy_shot_2', 4]],
     dry: [['dry_fire_1', 5], ['dry_fire_2', 5], ['dry_fire_3', 5]],
@@ -147,11 +152,11 @@
   let building = '', take = 0;
   /* mix this take of a recording into d so that its strike lands at t. false: not there (the caller synthesizes) */
   let recorded = false;
-  function smp(d, t, role, g, rate) {
+  function smp(d, t, role, g, rate, pick) {
     (wants[building] || (wants[building] = {}))[role] = 1;
     const list = decoded[role];
     if (!list || !list.length) return false;
-    const c = list[take % list.length], x = c.x, r = rate || 1, step = r * 48000 / SR;
+    const c = list[(pick === undefined ? take : pick) % list.length], x = c.x, r = rate || 1, step = r * 48000 / SR;
     const at = Math.max(t, 0.004), pre = Math.min(c.hit, at * r);              /* seconds of the file before the strike */
     const from = (c.hit - pre) * 48000, s = Math.round((at - pre / r) * SR);
     const n = Math.min(d.length - s, Math.floor((x.length - 1 - from) / step)), fade = SR * 0.012, rise = SR * 0.0015;
@@ -178,8 +183,8 @@
   /* ---------------- finishing: applied to a finished take, after its saturation ----------------
      Both measure what is already there and mix in by energy, so a recording and its stand-in come out alike. */
   const energy = (x, n) => { let e = 1e-9; for (let i = 0; i < n; i++) e += x[i] * x[i]; return e; };
-  function shelf(d, f, db) {                          /* one biquad over the whole take: a low shelf of db, or 'hp' */
-    const c = db === 'hp' ? coef('hp', f, 0.7) : coef('ls', f, db);
+  function shelf(d, f, db, bell) {                    /* one biquad over the whole take: a low shelf (or a bell) of db, or 'hp' */
+    const c = db === 'hp' ? coef('hp', f, 0.7) : coef(bell ? 'pk' : 'ls', f, db);
     let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
     for (let i = 0; i < d.length; i++) {
       const x = d[i], y = c[0] * x + c[1] * x1 + c[2] * x2 - c[3] * y1 - c[4] * y2;
@@ -188,12 +193,13 @@
   }
   /* the crack of a shot: a hard 2 to 9 kHz burst at the muzzle, gone within 30 ms (nothing is added to the tail).
      `share` is how much of those 30 ms should lie above 6 kHz. */
-  function crackle(d, share) {
+  function crackle(d, share, crisp) {               /* crisp: a shot of the crisp kind: earlier, shorter, more of it at 4 to 7 kHz */
     const head = Math.min(d.length, Math.round(0.03 * SR)), x = new Float32Array(head);
-    noise(x, LEAD, { g: 1, f0: 7600, f1: 6200, q: 0.9, att: 0.00005, tau: 0.0042, dur: 0.022, drive: 2.5 });
-    noise(x, LEAD, { g: 0.55, f0: 3200, q: 0.7, att: 0.00005, tau: 0.0022, dur: 0.012, drive: 2 });
+    const at = crisp ? SNAP : LEAD, cut = crisp ? 3500 : 6000;
+    noise(x, at, { g: 1, f0: crisp ? 6200 : 7600, f1: crisp ? 4900 : 6200, q: 0.9, att: 0.00005, tau: crisp ? 0.0032 : 0.0042, dur: 0.022, drive: 2.5 });
+    noise(x, at, { g: 0.55, f0: crisp ? 3900 : 3200, q: 0.7, att: 0.00005, tau: 0.0022, dur: 0.012, drive: 2 });
     /* how much of the burst it takes, from what this take already has up there */
-    const top = (y) => { const h = y.slice(0, head); shelf(h, 6000, 'hp'); shelf(h, 6000, 'hp'); return energy(h, head); };
+    const top = (y) => { const h = y.slice(0, head); shelf(h, cut, 'hp'); shelf(h, cut, 'hp'); return energy(h, head); };
     const need = share * energy(d, head) - top(d), gain = top(x) - share * energy(x, head);
     if (need <= 0 || gain <= 0) return;
     const k = Math.min(2.4, Math.sqrt(need / gain));
@@ -250,22 +256,20 @@
 
   const S = {};
   /* name: [seconds, peak, variants, saturation, build, pitch jitter, minimum gap] */
-  S.fire_pistol = [0.75, 0.84, 4, 2.2, (d) => {
-    striker(d, 0.4, 2900);
-    if (smp(d, LEAD, 'pistol_shot', 1.6)) tone(d, LEAD, { g: 0.4, f0: 230, f1: 70, sweep: 0.022, tau: 0.035 });
-    else shot(d, { click: 1.4, crack: 1.5, crackF: 2000, crackT: 0.008, bark: 0.95, barkF: 1600, barkT: 0.022, thump: 0.62, th0: 260, th1: 68, sweep: 0.022, thumpT: 0.034, tail: 0.3, tailF: 3200, tailT: 0.11 });
-    clack(d, 0.029, 0.2, 2300, 0.007);                                /* the slide hits its stop (slide_home follows) */
-    clack(d, 0.125, 0.07, 3600, 0.003);                               /* the trigger resets */
-    space(d, [0.071, 0.137, 0.229, 0.36], 0.22, 1800);
+  /* The Rivet, its pair and the Buzzsaw are built the crisp way: here only the recorded report is laid down; the punch,
+     the action and the crack go on afterwards, one by one, in `crisp` (below), so none of them is squashed by another.
+     They start SNAP seconds in: nothing is heard before the crack. */
+  const SNAP = 0.005;
+  const rivet = (rate) => (d) => {                    /* a .45 for the weight, a 9 mm over it for the edge: 2 x 3 takes */
+    if (smp(d, SNAP, 'pistol_heavy', 1, rate)) {
+      const top = new Float32Array(d.length);
+      if (smp(top, SNAP - 0.0009, 'pistol_shot', 0.7, rate * 1.06, take >> 1)) { shelf(top, 1500, 'hp'); for (let i = 0; i < d.length; i++) d[i] += top[i]; }
+    } else shot(d, { click: 1.4, crack: 1.5, crackF: 2400 * rate, crackT: 0.006, bark: 0.95, barkF: 1700 * rate, barkT: 0.016, thump: 0.4, th0: 240, th1: 95, sweep: 0.016, thumpT: 0.025, tail: 0.16, tailF: 3200, tailT: 0.05 }, SNAP);
+  };
+  S.fire_pistol = [0.42, 0.9, 6, 2.2, rivet(1), 0.025, 0.05];
+  S.fire_smg = [0.2, 0.7, 10, 2.4, (d) => {           /* five recordings, each at two speeds */
+    if (!smp(d, SNAP, 'smg_snap', 1, take < 5 ? 1.02 : 1.1)) shot(d, { click: 0.9, crack: 0.95, crackF: 3200, crackT: 0.004, bark: 0.9, barkF: 2300, barkT: 0.009, thump: 0.35, th0: 230, th1: 115, sweep: 0.012, thumpT: 0.014, tail: 0.1, tailF: 3800, tailT: 0.02 }, SNAP);
   }, 0.03, 0.05];
-  S.fire_smg = [0.28, 0.7, 5, 2.4, (d) => {
-    striker(d, 0.3, 3300);
-    if (smp(d, LEAD, 'smg_shot', 1.5)) tone(d, LEAD, { g: 0.3, f0: 220, f1: 100, sweep: 0.014, tau: 0.018 });
-    else shot(d, { click: 0.9, crack: 0.85, crackF: 3000, crackT: 0.004, bark: 0.9, barkF: 2100, barkT: 0.012, thump: 0.55, th0: 230, th1: 105, sweep: 0.014, thumpT: 0.017, tail: 0.2, tailF: 3800, tailT: 0.04 });
-    tone(d, LEAD, { g: 0.14, wave: 'saw', f0: 190, f1: 150, tau: 0.016, drive: 3 });
-    clack(d, 0.031, 0.19, 2900, 0.005); clack(d, 0.068, 0.23, 2100, 0.007);     /* bolt back, bolt home */
-    space(d, [0.052, 0.11], 0.13, 2400);
-  }, 0.05, 0.05];
   S.fire_shotgun = [1.8, 1.05, 3, 2.4, (d) => {
     striker(d, 0.35, 2100);
     const rec = smp(d, LEAD, 'shotgun_shot', 1.7);
@@ -327,15 +331,8 @@
 
   /* ---------------- the pair: two Rivets that are not quite alike ---------------- */
   /* right hand: a shade deeper and rounder; left hand: tighter and brighter, with a quicker slide */
-  const twin = (o) => (d) => {
-    striker(d, 0.4, o.slideF * 1.2);
-    if (smp(d, LEAD, 'pistol_shot', 1.6, o.slideF > 2300 ? 1.07 : 0.94)) tone(d, LEAD, { g: o.thump * 0.6, f0: o.th0, f1: o.th1, sweep: 0.022, tau: o.thumpT });
-    else shot(d, { click: 1.4, crack: 1.5, crackF: o.crackF, crackT: o.crackT, bark: 0.95, barkF: o.barkF, barkT: o.barkT, thump: o.thump, th0: o.th0, th1: o.th1, sweep: 0.022, thumpT: o.thumpT, tail: 0.26, tailF: o.tailF, tailT: 0.09 });
-    clack(d, o.back, 0.19, o.slideF, 0.007);
-    space(d, o.taps, 0.2, 1800);
-  };
-  S['fire_pistol:akimbo0'] = [0.7, 0.84, 3, 2.2, twin({ crackF: 1750, crackT: 0.009, barkF: 1370, barkT: 0.025, thump: 0.66, th0: 232, th1: 60, thumpT: 0.036, tailF: 2800, back: 0.032, slideF: 2050, taps: [0.076, 0.149, 0.241] }), 0.025, 0.05];
-  S['fire_pistol:akimbo1'] = [0.7, 0.84, 3, 2.2, twin({ crackF: 2400, crackT: 0.007, barkF: 1930, barkT: 0.019, thump: 0.5, th0: 292, th1: 79, thumpT: 0.028, tailF: 3700, back: 0.027, slideF: 2650, taps: [0.063, 0.122, 0.211] }), 0.025, 0.05];
+  S['fire_pistol:akimbo0'] = [0.4, 0.88, 6, 2.2, rivet(0.94), 0.02, 0.05];
+  S['fire_pistol:akimbo1'] = [0.4, 0.88, 6, 2.2, rivet(1.09), 0.02, 0.05];
   /* the unlock: two heavy clacks, one hand then the other, and a ring that climbs out of the second */
   S.akimbo_unlock = [0.95, 0.78, 1, 1.5, (d) => {
     const heavy = (t, f, g) => {
@@ -569,14 +566,14 @@
   }, 0.05];
 
   /* ---------------- levels and finishing (contract 19.5) ----------------
-     A part of a gun peaks 5 to 8 dB under that gun's own shot: [the shot, the ratio]. This replaces the peak in the
+     A part of a gun peaks 4 to 8 dB under that gun's own shot: [the shot, the ratio]. This replaces the peak in the
      table above for these; cloth, brass and the rest keep the table's. */
   const UNDER = {};
-  [['fire_pistol', { mag_catch: 0.42, mag_out: 0.46, mag_guide: 0.4, mag_in: 0.52, slide_release: 0.5, slide_lock: 0.48, slide_home: 0.41, slide_rack: 0.5 }],
-    ['fire_smg', { 'mag_out:smg': 0.46, 'mag_in:smg': 0.52, bolt_pull: 0.45, bolt_rack: 0.52 }],
-    ['fire_shotgun', { lever: 0.43, break_open: 0.45, shell_eject: 0.43, shell_slide: 0.4, shell_in: 0.46, break_close: 0.5 }],
-    ['fire_rail', { 'mag_out:rail': 0.45, 'mag_in:rail': 0.52, 'bolt_pull:rail': 0.44, 'bolt_rack:rail': 0.5 }],
-    ['fire_launcher', { rocket_slide: 0.41, rocket_load: 0.5, 'break_open:launcher': 0.46, 'break_close:launcher': 0.53 }]
+  [['fire_pistol', { mag_catch: 0.39, mag_out: 0.43, mag_guide: 0.37, mag_in: 0.49, slide_release: 0.58, slide_lock: 0.53, slide_home: 0.4, slide_rack: 0.58 }],
+    ['fire_smg', { 'mag_out:smg': 0.46, 'mag_in:smg': 0.52, bolt_pull: 0.56, bolt_rack: 0.62 }],
+    ['fire_shotgun', { lever: 0.48, break_open: 0.52, shell_eject: 0.43, shell_slide: 0.4, shell_in: 0.46, break_close: 0.58 }],
+    ['fire_rail', { 'mag_out:rail': 0.45, 'mag_in:rail': 0.52, 'bolt_pull:rail': 0.52, 'bolt_rack:rail': 0.58 }],
+    ['fire_launcher', { rocket_slide: 0.41, rocket_load: 0.5, 'break_open:launcher': 0.52, 'break_close:launcher': 0.6 }]
   ].forEach((row) => Object.keys(row[1]).forEach((n) => { UNDER[n] = [row[0], row[1][n]]; }));
   const LEVEL = { swap: 0.5, dry: 1.2 };       /* (audio.js lifts the dry click by 1.78: that puts it 6 dB under a shot) */
   const REC_LEVEL = { pouch: 1.35 };                  /* a recorded rustle sits higher than its stand-in */
@@ -584,37 +581,118 @@
   /* shots: `low` cuts the boom below the thump, in dB, [with a recording, synthesized] */
   const crackShot = (share, dB, low) => (d, rec) => { if (low) shelf(d, 210, low[rec ? 0 : 1]); dense(d, dB); crackle(d, rec ? share : share + 0.03); limit(d, 0.8, 1.25); };
   const body = (share, hits) => (d) => knock(d, hits, share);
+  /* one bright, dry click of steel at t: a spike, a millisecond of 3 kHz and up, and a very short ring */
+  function tick(d, t, g, f) {
+    const at = Math.round(t * SR), w = 0.00007 * SR;
+    for (let i = 0; i < w * 10 && at + i < d.length; i++) { const u = i / w; d[at + i] += g * 0.6 * (Math.exp(-u) * 1.3 - Math.exp(-u * 0.4) * 0.4); }
+    noise(d, t, { g: g * 0.6, type: 'hp', f0: 3000, att: 0.00005, tau: 0.0012, dur: 0.008 });
+    noise(d, t, { g: g * 0.5, f0: f, q: 1.4, att: 0.00005, tau: 0.0028, dur: 0.016 });
+    tone(d, t, { g: g * 0.24, f0: f, att: 0.0001, tau: 0.0055 }); tone(d, t, { g: g * 0.16, f0: f * 1.62, att: 0.0001, tau: 0.0036 });
+  }
+  const peakOf = (d) => { let pk = 1e-6; for (let i = 0; i < d.length; i++) if (Math.abs(d[i]) > pk) pk = Math.abs(d[i]); return pk; };
+  /* magazines, catches and triggers of the Rivet and the Buzzsaw: less box (300 Hz), and a tick where each part strikes.
+     hits: [seconds, strength, knock Hz, seconds of the tick when it differs] */
+  const crispBody = (share, hits, g) => (d) => {
+    knock(d, hits, share);
+    shelf(d, 330, -5, true);
+    const pk = peakOf(d);
+    for (const h of hits) tick(d, h[3] === undefined ? h[0] : h[3], pk * h[1] * g, rnd(3900, 4500));
+  };
+  /* racking, on every gun: click ... click. The slide and scrape between two strikes are turned down, the thud under them is
+     thinned, and each strike gets a hard bright click of its own. clicks: [seconds, strength, Hz] */
+  const racked = (share, knocks, clicks) => (d) => {
+    knock(d, knocks, share);
+    shelf(d, 240, -7); shelf(d, 350, -5, true);
+    let e = 0.3;
+    const fall = Math.exp(-1 / (0.011 * SR));
+    for (let i = 0; i < d.length; i++) {
+      const t = i / SR;
+      for (const c of clicks) if (t >= c[0] - 0.0015 && t < c[0] + 0.007) e = 1;
+      d[i] *= e * 0.7; e = 0.3 + (e - 0.3) * fall;
+    }
+    const pk = peakOf(d) / 0.7, k = rnd(0.96, 1.04);
+    for (const c of clicks) tick(d, c[0], pk * c[1] * 2, c[2] * k);
+    limit(d, pk, pk * 1.9);
+  };
+  /* a crisp shot, from the recorded report outwards: the box taken out of it, its tail cut short, then a clean low punch, the
+     action at work, and last the crack: a pressure spike a tenth of a millisecond wide with 3 to 8 kHz behind it. */
+  const crisp = (o) => (d) => {
+    const n = d.length, at = Math.round(SNAP * SR);
+    shelf(d, 60, 'hp'); shelf(d, 350, o.mud, true);
+    dense(d, o.dens);
+    shelf(d, 330, -4, true);
+    for (let i = 0; i < n; i++) d[i] *= i < at ? 0 : 0.84;         /* room for the crack to be the first and highest thing heard */
+    const hold = at + Math.round(0.012 * SR), tau = o.tail * SR;
+    for (let i = hold; i < n; i++) d[i] *= Math.exp(-(i - hold) / tau);
+    tone(d, SNAP + 0.0015, { g: o.punch, f0: o.th0, f1: o.th1, sweep: 0.012, att: 0.003, tau: o.thT, drive: 1.3 });
+    o.act(d);
+    const k = 1.3 * o.crack * rnd(0.92, 1.05), w = 0.00011 * SR;
+    for (let i = 0; i < w * 14; i++) { const u = i / w; d[at + i] += k * (Math.exp(-u * 0.9) * 1.25 - Math.exp(-u * 0.28) * 0.35); }
+    noise(d, SNAP, { g: k * 0.6, f0: 5200 * o.ring, f1: 4200 * o.ring, q: 0.7, att: 0.00005, tau: 0.0024, dur: 0.014 });
+    noise(d, SNAP, { g: k * 0.28, type: 'hp', f0: 6500, att: 0.00005, tau: 0.0045, dur: 0.024 });
+    crackle(d, o.bright, true);
+    limit(d, 0.9, 1.35);
+  };
+  /* the Rivet's slide hitting its stop, recorded, and the case spinning away (slide_home, a voice of its own, follows) */
+  function rivetSlide(r) {
+    return (d) => {
+      const x = new Float32Array(d.length);
+      if (smp(x, 0.034 / r, 'slide_lock', 0.3, 1.15 * r)) shelf(x, 700, 'hp');
+      clack(x, 0.034 / r, 0.15, 2600 * r, 0.008);
+      const f = rnd(5200, 5900) * r, t = rnd(0.1, 0.135);
+      tone(x, t, { g: 0.032, f0: f, att: 0.0003, tau: 0.015 }); tone(x, t, { g: 0.02, f0: f * 1.51, att: 0.0003, tau: 0.009 });
+      for (let i = 0; i < d.length; i++) d[i] += x[i];
+    };
+  }
+  /* the Buzzsaw: teeth. A bright band chopped a few hundred times a second, sliding down as it bites, over steel partials that
+     ring for a hundredth of a second; then the bolt, back and home, leaving the last 20 ms before the next shot empty. */
+  function sawBolt(d) {
+    const s = Math.round((SNAP + 0.002) * SR), n = Math.round(0.044 * SR), x = new Float32Array(n + 400), v = rnd(0.94, 1.06);
+    noise(x, 0, { g: 1, f0: 4300 * v, f1: 2700 * v, q: 1.5, att: 0.001, tau: 0.016, dur: 0.044 });
+    [[1830, 0.3], [2910, 0.34], [4370, 0.26], [6130, 0.16]].forEach((p) => tone(x, 0, { g: p[1], f0: p[0] * v * 1.08, f1: p[0] * v * 0.94, sweep: 0.02, att: 0.0006, tau: 0.011, dur: 0.044, drive: 1.5 }));
+    let ph = R();
+    for (let i = 0; i < n; i++) { ph += (470 * v - 150 * i / n) / SR; const u = ph % 1; d[s + i] += x[i] * 0.42 * (0.12 + 0.88 * (1 - u) * Math.min(1, u * 12)); }
+    const y = new Float32Array(d.length);
+    clack(y, 0.027, 0.17, 3300 * v, 0.005);
+    if (smp(y, 0.047, 'bolt_rack', 0.32, 1.35 * v)) shelf(y, 800, 'hp'); else clack(y, 0.047, 0.24, 2400 * v, 0.007);
+    const q = Math.round(0.052 * SR);
+    for (let i = 0; i < d.length; i++) d[i] += y[i] * (i < q ? 1 : Math.exp(-(i - q) / (0.006 * SR)));
+  }
   const FINISH = {
-    fire_pistol: crackShot(0.24, -13.5), 'fire_pistol:akimbo0': crackShot(0.23, -13.5), 'fire_pistol:akimbo1': crackShot(0.25, -13.5),
-    fire_smg: crackShot(0.24, -15.5), fire_shotgun: crackShot(0.18, -10.5, [-1, -9]), fire_rail: crackShot(0.22, -10, [0, -5]),
+    fire_pistol: crisp({ mud: -7, dens: -15, punch: 0.45, th0: 230, th1: 112, thT: 0.024, crack: 0.95, ring: 1, bright: 0.56, tail: 0.062, act: rivetSlide(1) }),
+    'fire_pistol:akimbo0': crisp({ mud: -7, dens: -15, punch: 0.48, th0: 212, th1: 102, thT: 0.026, crack: 0.92, ring: 0.92, bright: 0.54, tail: 0.055, act: rivetSlide(0.93) }),
+    'fire_pistol:akimbo1': crisp({ mud: -7, dens: -15, punch: 0.41, th0: 256, th1: 126, thT: 0.022, crack: 0.98, ring: 1.12, bright: 0.58, tail: 0.055, act: rivetSlide(1.1) }),
+    fire_smg: crisp({ mud: -8, dens: -16, punch: 0.38, th0: 240, th1: 128, thT: 0.014, crack: 1.0, ring: 1.2, bright: 0.56, tail: 0.018, act: sawBolt }),
+    fire_shotgun: crackShot(0.18, -10.5, [-1, -9]), fire_rail: crackShot(0.22, -10, [0, -5]),
     fire_launcher: crackShot(0.12, -8, [-11, -11]),
-    dry: body(0.18, [[0.019, 1, 820]]),
-    mag_catch: body(0.18, [[0.017, 1, 900]]),
-    mag_out: body(0.26, [[0.004, 0.8, 520], [0.092, 1, 380]]),
+    dry: crispBody(0.14, [[0.019, 1, 820, 0.004]], 0.5),
+    mag_catch: crispBody(0.15, [[0.017, 1, 900, 0.012]], 0.4),
+    mag_out: crispBody(0.2, [[0.004, 0.9, 560], [0.092, 0.6, 420]], 0.45),
     mag_guide: body(0.2, [[0.03, 1, 640]]),
-    mag_in: body(0.3, [[0.008, 1, 340], [0.034, 0.4, 760]]),
-    slide_release: body(0.27, [[0.044, 1, 560]]),
-    slide_lock: body(0.25, [[0.002, 1, 700]]),
-    slide_home: body(0.22, [[0.002, 1, 620]]),
-    slide_rack: body(0.25, [[0.078, 0.7, 640], [0.207, 1, 480]]),
-    'mag_out:smg': body(0.26, [[0.004, 0.8, 440], [0.1, 1, 320]]),
-    'mag_in:smg': body(0.3, [[0.008, 1, 310], [0.048, 0.4, 700]]),
+    mag_in: crispBody(0.26, [[0.008, 1, 360], [0.034, 0.4, 800]], 0.5),
+    slide_home: crispBody(0.18, [[0.002, 1, 660, 0.004]], 0.55),
+    'mag_out:smg': crispBody(0.2, [[0.004, 0.9, 480], [0.1, 0.6, 380]], 0.45),
+    'mag_in:smg': crispBody(0.26, [[0.008, 1, 340], [0.048, 0.4, 740]], 0.5),
     'mag_out:rail': body(0.25, [[0.004, 1, 420]]),
     'mag_in:rail': body(0.3, [[0.008, 1, 360]]),
-    bolt_pull: body(0.26, [[0.132, 1, 470]]),
-    bolt_rack: body(0.3, [[0.046, 1, 420]]),
-    'bolt_pull:rail': body(0.28, [[0.132, 1, 380]]),
-    'bolt_rack:rail': body(0.32, [[0.046, 1, 330]]),
-    lever: body(0.28, [[0.034, 1, 610]]),
-    break_open: body(0.34, [[0.002, 0.4, 780], [0.167, 1, 330]]),
-    break_close: body(0.34, [[0.002, 1, 410]]),
-    'break_open:launcher': body(0.34, [[0.115, 1, 310]]),
-    'break_close:launcher': body(0.38, [[0.003, 1, 320]]),
+    /* the racks: the catch or the back stop, then the slam home and the lock */
+    slide_release: racked(0.14, [[0.044, 1, 640]], [[0.001, 0.6, 4300], [0.044, 1, 3400]]),
+    slide_lock: racked(0.12, [[0.004, 1, 760]], [[0.004, 1, 3900]]),
+    slide_rack: racked(0.14, [[0.078, 0.7, 700], [0.207, 1, 560]], [[0.078, 0.85, 4100], [0.207, 1, 3300]]),
+    bolt_pull: racked(0.14, [[0.132, 1, 560]], [[0.132, 1, 3700]]),
+    bolt_rack: racked(0.16, [[0.046, 1, 500]], [[0.046, 1, 2900], [0.086, 0.6, 4400]]),
+    'bolt_pull:rail': racked(0.16, [[0.132, 1, 460]], [[0.132, 1, 3100]]),
+    'bolt_rack:rail': racked(0.18, [[0.046, 1, 400]], [[0.046, 1, 2500], [0.092, 0.55, 3800]]),
+    lever: racked(0.16, [[0.034, 1, 700]], [[0.034, 1, 3600]]),
+    break_open: racked(0.18, [[0.167, 1, 420]], [[0.001, 0.6, 3700], [0.167, 1, 2700]]),
+    break_close: racked(0.2, [[0.004, 1, 480]], [[0.004, 1, 2800], [0.052, 0.65, 4000]]),
+    'break_open:launcher': racked(0.2, [[0.115, 1, 380]], [[0.001, 0.65, 3000], [0.115, 1, 2300]]),
+    'break_close:launcher': racked(0.22, [[0.004, 1, 390]], [[0.004, 1, 2300], [0.095, 0.7, 3300]]),
     shell_eject: body(0.3, [[0.004, 1, 480]]),
     shell_slide: body(0.2, [[0.03, 1, 560]]),
     shell_in: body(0.34, [[0.005, 1, 400]]),
     rocket_slide: body(0.25, [[0.02, 0.6, 340]]),
-    rocket_load: body(0.36, [[0.11, 1, 320]])
+    rocket_load: racked(0.26, [[0.11, 1, 360]], [[0.11, 0.8, 2600]])
   };
   const SHOT = 1;                                    /* audio.js has a gun bus that keeps transients: no extra push */
 
@@ -669,7 +747,7 @@
   const lcg = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
 
   /* ---- the Twin Rivets: which side a sound comes from (0 right, 1 left) ---- */
-  const PAN = 0.3, PAN_MAKEUP = 1.3;           /* a panned mono voice is quieter in the louder ear than a centred one */
+  const PAN = 0.36, PAN_MAKEUP = 1.3;           /* a panned mono voice is quieter in the louder ear than a centred one */
   const paired = () => { const g = G(), w = held(); return !!(g && g.ws && g.ws.akimbo && w && w.id === 'pistol'); };
   const panOf = (side) => (side ? -PAN : PAN);
   let lastSide = 1, dropSide = 1;
@@ -717,6 +795,8 @@
     voice(name, key, vol, ctx, out);
   }
 
+  const TAIL = { fire_pistol: 0.3, fire_smg: 0.15 };      /* how much of the last shot's tail a new one leaves */
+  let shotNow = null;
   /* one buffer through one gain (and a panner when it has a side) */
   function voice(name, key, vol, ctx, out, pan, delay) {
     const spec = S[key], list = bank(ctx, key), count = spec[2], jit = spec[5];
@@ -734,6 +814,11 @@
     if (panner) { panner.pan.value = pan; level *= PAN_MAKEUP; panner.connect(out); }
     if (name.indexOf('fire_') === 0) level *= SHOT;
     g.gain.value = level;
+    if (TAIL[name] && vol >= 0.8) {              /* my own new shot cuts through what is left of my last one */
+      const p = shotNow;
+      if (p && p.ctx === ctx && p.end > t) p.g.gain.setTargetAtTime(p.level * TAIL[name], t, 0.003);
+      shotNow = { ctx: ctx, g: g, level: level, end: t + src.buffer.duration };
+    }
     src.connect(g); g.connect(panner || out);
     /* the lance replaces the whine, and a new charge replaces an old one */
     if (charging && ((name === 'fire_rail' && vol >= 0.7) || name === 'rail_charge')) {   /* (a quiet, far-off lance leaves mine alone) */
@@ -755,7 +840,7 @@
   /* test hook: every variant of one sound, rendered on any context */
   A.gunBuffers = (ctx, name) => (S[name] ? Array.from({ length: S[name][2] }, (x, i) => render(ctx, name, i)) : []);
 
-  const MIX = { melee_hit_wall: { pri: 2, verb: 0.12 }, melee_hit_metal: { pri: 2, verb: 0.2 }, melee_hit_prop: { pri: 2, verb: 0.1 },
+  const MIX = { fire_pistol: { space: 0.4 }, fire_smg: { space: 0.2 }, melee_hit_wall: { pri: 2, verb: 0.12 }, melee_hit_metal: { pri: 2, verb: 0.2 }, melee_hit_prop: { pri: 2, verb: 0.1 },
     akimbo_unlock: { pri: 3, max: 1, verb: 0.14 },
     scope_in: { max: 1, verb: 0 }, scope_out: { max: 1, verb: 0 }, slide_lock: { pri: 2, verb: 0.05 }, low_ammo: { pri: 2, max: 2, verb: 0.03 },
     bolt_pull: { pri: 2 }, rocket_slide: { pri: 2 }, rocket_load: { pri: 2 },
@@ -802,7 +887,7 @@
     launcher: (r) => [[0, 'pouch', 0.6], [r.open - 0.08, 'lever', 1], [r.open + 0.34, 'pouch', 1], [r.rocket - 0.07, 'rocket_slide', 1],
       [r.close - 0.2, 'regrip', 0.6], [r.dur - 0.1, 'regrip', 1]]
   };
-  /* the look-over's own acts, in seconds from the key press (js/vm/*.js, anims.inspect) */
+  /* the look-over's own acts, in seconds of the look-over's own clock (js/vm/*.js, anims.inspect) */
   const LOOK = {
     pistol: [[1.93, 'mag_catch', 0.8], [2.0, 'mag_guide', 0.7], [2.37, 'mag_in', 0.7], [2.62, 'regrip', 0.8]],
     smg: [[1.16, 'mag_catch', 0.8], [1.2, 'mag_out', 0.6], [1.74, 'mag_guide', 0.7], [1.84, 'mag_in', 0.7], [2.2, 'regrip', 0.8]],
@@ -856,7 +941,8 @@
     drop(looking);
     const g = G();
     if (!w || !LOOK[w.id] || (g && g.ws && g.ws.akimbo && w.id === 'pistol')) return;
-    for (const row of LOOK[w.id]) for (const x of soon(row[1], row[0], row[2])) looking.push(x);
+    const rate = (SS.bal && SS.bal('inspectRate', 0.78)) || 1;      /* the look-over's clock (weapons.js) runs this fast */
+    for (const row of LOOK[w.id]) for (const x of soon(row[1], row[0] / rate, row[2])) looking.push(x);
   });
   SS.on('melee', () => drop(looking));
   SS.on('ads', () => drop(looking));
@@ -984,6 +1070,8 @@
         return x;
       });
   }
+  /* where a report begins: browsers disagree by a few ms on the silence an MP3 starts with */
+  function onset(x) { let i = 0; while (i < x.length && Math.abs(x[i]) < 0.12) i++; return i < x.length ? i / 48000 : 0; }
   function rebuild() {
     for (const name in wants) {
       if (!Object.keys(wants[name]).some((role) => decoded[role]) || !S[name]) continue;
@@ -1004,7 +1092,7 @@
     const one = (f) => grab(ctx, f).then((x) => { files[f] = x; hook.samples.got++; }).catch(() => {});
     one(names[0]).then(() => (files[names[0]] ? Promise.all(names.slice(1).map(one)) : null)).then(() => {
       roles.forEach((role) => {
-        const list = SAMPLES[role].filter((f) => files[f[0]]).map((f) => ({ x: files[f[0]], hit: f[1] / 1000 }));
+        const list = SAMPLES[role].filter((f) => files[f[0]]).map((f) => ({ x: files[f[0]], hit: f[1] < 0 ? onset(files[f[0]]) + (f[2] || 0) / 1000 : f[1] / 1000 }));
         if (list.length) decoded[role] = list;
       });
       /* whatever was already built with a stand-in is built again; the rest of the queue picks the recordings up */

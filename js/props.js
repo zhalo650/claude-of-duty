@@ -5,6 +5,7 @@
               armour, kit, power; opt.icon overrides); breaks and drops it
      jammer   pylon with a turning dish, hp 300 (opt.hp); the stage's target
      pad      jump pad: launches whoever steps on it (opt.vx / vy / vz, default straight up 17)
+     cart     the supply cart of an escort: solid, never breaks; the stage rolls it (data.roll = metres rolled, data.mood)
      holdpad  5 m circle (opt.radius) that sends 'enter' every tick while you stand in it; its dial shows data.progress (0..1)
    list = the things with a body (shots, punches, blasts); floor = pads and hold circles (never a target). get(id) finds both.
    resolve(pos, rad) pushes a circle (a robot) out of the bodies, the way W.resolveCircle does for walls.
@@ -14,14 +15,15 @@
   const SS = window.SS;
   const P = SS.props = { list: [], floor: [] };
 
-  const KINDS = ['barrel', 'crate', 'jammer', 'pad', 'holdpad'];
+  const KINDS = ['barrel', 'crate', 'jammer', 'pad', 'holdpad', 'cart'];
   const STATES = ['idle', 'on', 'done', 'dead'];
   const DEF = {                       /* r, h = the body that is hit and bumped into; top, foot = what you stand on */
     barrel: { r: 0.43, h: 1.14, hp: 60, solid: true, top: 1.13, foot: 0.43 },
     crate: { r: 0.56, h: 0.8, hp: 40, solid: true, hx: 0.48, hz: 0.35, top: 0.79, foot: 0.6 },
     jammer: { r: 0.5, h: 2.35, hp: 300, solid: true, top: 1.81, foot: 0.34 },     /* the head box, under the dish */
     pad: { r: 1.18, h: 0.14, hp: 1, solid: false },
-    holdpad: { r: 5, h: 0.08, hp: 1, solid: false }
+    holdpad: { r: 5, h: 0.08, hp: 1, solid: false },
+    cart: { r: 1.05, h: 1.5, hp: 1, solid: true, top: 1.42, foot: 0.95 }
   };
   const DROP_COL = { health: 0x46ff86, shells: 0xffa62b, cells: 0x39e6ff, rockets: 0xff4a30, rounds: 0xe6ecff, kit: 0xffd23a, overdrive: 0xffe14a };
   const FUSE = 0.6;
@@ -253,12 +255,40 @@
       flat(new THREE.RingGeometry(1.05, 1.2, 32), glow, 0.03);
       flat(new THREE.RingGeometry(0.3, 0.42, 20), glow, 0.03);
       return {};
+    },
+    cart(k, K) {                                                       /* rolls toward -Z; 1.9 wide, 2.7 long */
+      const iron = paint(K, 0x3a3e4c, 0.45, 0.8, 1, 3), dark = paint(K, 0x1a1b22, 0.7, 0.2, 0.3, 1), steel = paint(K, 0xa6acba, 0.3, 0.9, 0.6, 3);
+      const yel = paint(K, 0xf0b41c, 0.5, 0.15, 0.9, 3), wood = paint(K, 0x9a6a36, 0.72, 0, 0.5, 2), woodB = paint(K, 0x6f4a24, 0.76, 0, 0.5, 2);
+      const olive = paint(K, 0x56644a, 0.55, 0.25, 0.9, 3), glow = K.glow(0xffffff);
+      cbox(k, iron, 1.5, 0.16, 2.5, 0.04, 0, 0.5, 0);                                      /* deck */
+      cbox(k, dark, 1.1, 0.16, 1.9, 0.04, 0, 0.36, 0);
+      for (const z of [-1.27, 1.27]) for (let i = 0; i < 6; i++) cbox(k, i % 2 ? dark : yel, 0.25, 0.2, 0.07, 0.015, -0.625 + i * 0.25, 0.5, z);   /* striped bumpers */
+      for (const x of [-0.82, 0.82]) for (const z of [-0.8, 0.8]) {                        /* four wheels */
+        const g = new THREE.CylinderGeometry(0.33, 0.33, 0.2, 16).rotateZ(Math.PI / 2).translate(x, 0.33, z); k.add(g, dark);
+        k.add(new THREE.CylinderGeometry(0.19, 0.19, 0.23, 10).rotateZ(Math.PI / 2).translate(x, 0.33, z), steel);
+        cbox(k, iron, 0.3, 0.07, 0.8, 0.02, x, 0.7, z);                                    /* mudguard */
+      }
+      for (const x of [-0.7, 0.7]) for (const z of [-1.15, 0, 1.15]) cbox(k, steel, 0.06, 0.62, 0.06, 0.012, x, 0.86, z);  /* stakes and rails */
+      for (const x of [-0.7, 0.7]) for (const y of [0.86, 1.1]) cbox(k, iron, 0.045, 0.07, 2.36, 0.012, x, y, 0);
+      const box = (sx, sy, sz, x, y, z, m) => {
+        cbox(k, m, sx, sy, sz, 0.025, x, y, z);
+        for (const s of [-0.32, 0.32]) cbox(k, iron, 0.06, sy + 0.02, sz + 0.03, 0.01, x + s * sx, y, z);
+      };
+      box(1.2, 0.5, 0.72, 0, 0.84, -0.72, wood); box(1.2, 0.5, 0.72, 0, 0.84, 0.72, woodB); box(1.1, 0.46, 0.58, 0, 0.82, 0, olive);
+      box(1.0, 0.34, 0.95, 0, 1.25, -0.4, olive); box(0.72, 0.32, 0.62, 0.08, 1.24, 0.62, wood);
+      for (const s of [-1, 1]) {
+        cbox(k, steel, 0.24, 0.2, 0.12, 0.03, s * 0.5, 0.74, -1.28); k.box(glow, 0.18, 0.13, 0.02, s * 0.5, 0.74, -1.35);   /* headlamps */
+        k.box(glow, 0.02, 0.05, 2.2, s * 0.765, 0.5, 0);                                   /* a strip down each side */
+      }
+      k.tubeY(steel, 0.03, 0.04, 0.55, -0.45, 1.45, 0.95, 8);
+      k.add(new THREE.SphereGeometry(0.12, 12, 8).translate(-0.45, 1.8, 0.95), glow);      /* its lamp */
+      return {};
     }
   };
   if (K && K.register) for (const id in MODELS) K.register('prop:' + id, MODELS[id]);
 
   /* ------------------------------------------------------------ drawing */
-  const CAP = { barrel: 48, crate: 48, jammer: 16, dish: 16, pad: 16, holdpad: 6 };
+  const CAP = { barrel: 48, crate: 48, jammer: 16, dish: 16, pad: 16, holdpad: 6, cart: 2 };
   const meshes = {};
   const uTime = { value: 0 };
   let fx = null, scene = null, time = 0;
@@ -434,13 +464,23 @@ void main() {
     set.fill.array[n] = fill;
   }
 
-  const cnt = { barrel: 0, crate: 0, jammer: 0, dish: 0, pad: 0, holdpad: 0 };
+  const cnt = { barrel: 0, crate: 0, jammer: 0, dish: 0, pad: 0, holdpad: 0, cart: 0 };
+  /* columns of light the stage hangs over a robot that matters (a bounty, an elite): call it every tick, it goes out by itself */
+  const beams = [];
+  for (let i = 0; i < 4; i++) beams.push({ t: 0, x: 0, y: 0, z: 0, hex: 0 });
+  P.beam = function (i, x, y, z, hex) { const b = beams[i]; if (b) { b.t = 0.12; b.x = x; b.y = y; b.z = z; b.hex = hex; } };
   function draw() {
     if (!fx) return;
     for (const id in cnt) cnt[id] = 0;
     fx.n = 0;
     for (const o of P.list) drawOne(o);
     for (const o of P.floor) drawOne(o);
+    for (let i = 0; i < beams.length; i++) {
+      const b = beams[i];
+      if (b.t <= 0) continue;
+      const k = 0.8 + 0.2 * Math.sin(time * 8 + i);
+      quad(b.x, b.y, b.z, 0.5, 9, 1, b.hex, 0.75 * k); quad(b.x, 0.05, b.z, 1.7, 1.7, 2, b.hex, 0.55 * k); quad(b.x, b.y + 2.1, b.z, 0.5, 0.5, 0, b.hex, 0.9);
+    }
     for (const id in meshes) {
       const s = meshes[id], n = cnt[id];
       s.mesh.count = n;
@@ -485,12 +525,24 @@ void main() {
       const off = o.state === 'done', pop = d.pop > 0 ? Math.sin(d.pop / 0.35 * Math.PI) : 0, k = off ? 0.16 : 1 + pop * 1.4;
       put(s, n, o.x, o.y + pop * 0.16, o.z, 0, d.yaw, 0, 1, 1 + pop * 0.6, 0.2 * k, 0.92 * k, k, pop * 0.12, 0);
       if (!off) { quad(o.x, o.y + 0.17, o.z, 1.7, 1.7, 2, 0x1aa8d0, 0.22 + pop * 0.6); quad(o.x, o.y + 0.1, o.z, 0.85, 3.2 + pop * 4, 1, 0x28c8ee, 0.28 + pop * 0.6); }
+    } else if (id === 'cart') {
+      /* mood: 0 waiting for you (amber), 1 rolling (green), 2 robots in the way (red) */
+      const hex = d.mood === 1 ? 0x30ff78 : d.mood === 2 ? 0xff3020 : 0xffaa20, k = d.mood === 1 ? 1.1 : 0.7 + 0.5 * Math.sin(time * (d.mood === 2 ? 12 : 4));
+      const jog = d.mood === 1 ? Math.sin(d.roll * 7) * 0.012 : 0;
+      tc.setHex(hex);
+      put(s, n, o.x, o.y + Math.abs(jog), o.z, jog, d.yaw, jog * 0.7, 1, 1, tc.r * k, tc.g * k, tc.b * k, 0, 0);
+      quad(o.x, o.y + 0.02, o.z, 1.9, 1.9, 2, 0x000000, 0, 0.6);
+      quad(o.x, o.y + 1.8, o.z, 1.1, 1.1, 0, hex, 0.6 * k); quad(o.x, o.y, o.z, 0.5, 9, 1, hex, 0.45);
+      const R = d.near || 9;
+      for (let i = 0; i < 16; i++) { const a = i * Math.PI / 8; quad(o.x + Math.sin(a) * R, o.y, o.z + Math.cos(a) * R, 0.1, 0.8, 1, hex, 0.5); }
     } else {
       const sc = o.r / 5, fill = SS.clamp(d.progress !== undefined ? d.progress : d.t / d.time, 0, 1), full = fill >= 1 || o.state === 'done';
       const inside = d.inT > 0, k = inside ? 1.15 : 0.8 + 0.2 * Math.sin(time * 3);
-      const r = full ? 0.2 * k : k, g = full ? k : 0.66 * k, b = full ? 0.45 * k : 0.12 * k;
+      const bad = !!d.bad && !full, dim = d.dark ? 0.3 : 1;            /* bad: robots stand in it; dark: the other of two circles is lit */
+      const r = (full ? 0.2 * k : k) * dim, g = (full ? k : bad ? 0.1 * k : 0.66 * k) * dim, b = (full ? 0.45 * k : bad ? 0.06 * k : 0.12 * k) * dim;
       put(s, n, o.x, o.y, o.z, 0, 0, 0, sc, 1, r, g, b, 0, full ? 1 : fill);
-      const hex = full ? 0x30ff78 : 0xffaa20;
+      const hex = full ? 0x30ff78 : bad ? 0xff2818 : 0xffaa20;
+      if (d.dark) return;
       quad(o.x, o.y + 0.05, o.z, o.r * 1.25, o.r * 1.25, 2, hex, inside ? 0.16 : 0.07);
       if (fill > 0.01) quad(o.x, o.y + 0.06, o.z, o.r * 1.1 * Math.sqrt(fill), o.r * 1.1 * Math.sqrt(fill), 2, hex, 0.22);   /* the pool of light grows as it fills */
       quad(o.x, o.y, o.z, 0.55, 10, 1, hex, inside ? 0.18 : 0.5);
@@ -588,6 +640,7 @@ void main() {
 
   P.clear = function () {
     P.list.length = 0; P.floor.length = 0; auto = 1;
+    for (let i = 0; i < beams.length; i++) beams[i].t = 0;
     draw();
   };
 
@@ -666,6 +719,7 @@ void main() {
     if (o.kind === 'jammer' && !passive && SS.hud && SS.hud.hitmark) SS.hud.hitmark(amount >= o.hp, false, false);
     chips(o, x, y, z, amount >= 40);
     play(o.kind === 'crate' ? 'prop_wood' : 'prop_metal', 0.9);
+    if (o.kind === 'cart') return false;
     if (guest()) { SS.net.send('propDmg', [o.id, Math.round(amount)]); return amount >= o.hp; }
     o.hp -= amount;
     if (o.hp <= 0) { o.hp = 0; destroy(o); return true; }
@@ -841,6 +895,7 @@ void main() {
     time += dt; uTime.value = time % 1000;
     const G = SS.game, p = G.p, live = p && p.alive !== false && G.mode === 'play', F = SS.fx;
     let hum = 0;
+    for (let i = 0; i < beams.length; i++) if (beams[i].t > 0) beams[i].t -= dt;
     for (let i = P.list.length - 1; i >= 0; i--) {
       const o = P.list[i];
       if (!o) continue;

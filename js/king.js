@@ -2,7 +2,16 @@
    SS.king.update(bot, dt, ctx) each tick and SS.king.onDamage(bot, dmg, crit) on a hit. Two modes:
      hunt     he cannot be killed: damage fills bot.stagger, a full meter drops him to a knee, after enough of those he leaves
      showdown he can die; armour phases add attacks
-   He walks and never runs, turns slowly, steps over low cover, and every attack has a wind-up that movement beats.
+   He stalks at a walk that does not stop, his head on you the whole way. Then his heartbeat goes quiet, he drops into a
+   crouch (the clear warning: a lane on the floor, a rev) and comes in a sprinting PLOW through crates and barrels that
+   throws whoever it hits. Step aside and he skids past, dazed and open, then he is after you again.
+   Showdowns: each adds one thing to those before it (feats()). 1st (wave 5): henchmen, called with a roar. 2nd (10): his
+   shoulder plate breaks off at the first phase and he is faster. 3rd (15): lights out between the phases, only his furnace
+   glows. 4th (20): a rage run, up to three plows in a row. His plate thins with every phase (b.armor), no blow skips a
+   phase, and after boss.showdown.wearAt seconds he comes apart faster, so a fight ends.
+   Lights, broken plate and rage are worked out from his health and the wave on every machine (mood()), so a co-op guest
+   sees them without a message. For the model: bot.s.broken 0..1 (the shoulder plate is gone), bot.s.look also while he
+   stalks (where his target is, seen from his chest), bot.s.dark 0..1.
    He comes over the yard's wall where the player can see it: about 2 s of hauling himself up behind it (crown, eyes,
    furnace, claws on the edge), a 0.9 s vault, a landing, a roar. Then he lets you be afraid: boss.grace.enter seconds
    before the first charge, slam or shell, and boss.grace.hit seconds after every hit he lands.
@@ -48,13 +57,22 @@
     N_.climb = bal('climb', 2.7); N_.turn = bal('turn', 1.35); N_.farDist = bal('farDist', 14); N_.farStride = bal('farStride', 1.35);
     N_.speed = SS.bal('bots.boss.speed', 4.6); N_.stride = bal('stride', 2.8); N_.reach = bal('clawReach', 3.4);
     N_.flush = bal('flush.height', 3.5); N_.alone = bal('hunt.aloneLeave', 10); N_.maxTime = bal('hunt.maxTime', 80);
-    N_.ringSpeed = bal('ringSpeed', 13); N_.charge = bal('chargeSpeed', 17);
+    N_.ringSpeed = bal('ringSpeed', 13); N_.charge = bal('chargeSpeed', 19);
     /* boss.grace: { enter, hit, refix }, each { chill, normal, hard } in seconds */
     const g = bal('grace', null) || {}, df = SS.game.diff || 'normal';
     const pick = (o, d) => (o && typeof o[df] === 'number' ? o[df] : d[df] !== undefined ? d[df] : d.normal);
     N_.gEnter = pick(g.enter, { chill: 6, normal: 4, hard: 2.5 });
     N_.gHit = pick(g.hit, { chill: 2.5, normal: 1.5, hard: 0.8 });
     N_.refix = pick(g.refix, { chill: 6, normal: 4, hard: 2.5 });
+    N_.hush = bal('hush', 1.1); N_.far2 = bal('farRun', 24); N_.stride2 = bal('farRunStride', 1.7);
+    N_.crouch = pick(bal('plow.crouch', null), { chill: 1.35, normal: 1.1, hard: 0.95 });       /* seconds of warning */
+    N_.steer = pick(bal('plow.steer', null), { chill: 0.15, normal: 0.32, hard: 0.5 });          /* radians a second he can bend a run */
+    N_.again = pick(bal('plow.again', null), { chill: 3.4, normal: 2.2, hard: 1.4 });            /* after a miss: seconds to the next one */
+    N_.chain = pick(bal('plow.rage', null), { chill: 1, normal: 2, hard: 2 });                   /* rage run: how many follow the first */
+    N_.gang = pick(bal('henchmen.max', null), { chill: 2, normal: 3, hard: 3 });                 /* alive at once */
+    N_.gangCd = bal('henchmen.again', 24); N_.broken = bal('showdown.brokenSpeed', 1.25);
+    N_.wearAt = bal('showdown.wearAt', 75); N_.wearBy = bal('showdown.wearBy', 40);
+    N_.phases = bal('showdown.phases', [0.66, 0.33]);
     N_.gLow = typeof g.low === 'number' ? g.low : 2;         /* the breath after a hit is this much longer on somebody nearly down */
   }
 
@@ -75,7 +93,7 @@
   }
 
   /* ---------- drawn warnings: a shock wall, a ground ring and a lane, built when a run starts ---------- */
-  let wall = null, ring = null, lane = null;
+  let wall = null, ring = null, lane = null, veil = null;
   const lobs = [];
   for (let i = 0; i < 6; i++) lobs.push({ on: false, t: 0, T: 1, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, dmg: 0, m: null, r: null });
   const LOB_G = 18;
@@ -91,6 +109,8 @@
     const ball = new T.SphereGeometry(0.17, 10, 8), ballMat = new T.MeshBasicMaterial({ color: 0xffe0a0, fog: false }), haloMat = mat(0xff7a20, 0.3), ringMat = mat(0xff4a2a, 0.7);
     const extra = [wall, ring, lane];
     for (const q of lobs) { q.m = new T.Mesh(ball, ballMat); const halo = new T.Mesh(ball, haloMat); halo.scale.setScalar(2.1); halo.frustumCulled = false; q.m.add(halo); q.r = new T.Mesh(rg, ringMat); extra.push(q.m, q.r); }
+    veil = new T.Mesh(new T.SphereGeometry(150, 16, 10), new T.MeshBasicMaterial({ color: 0x030408, transparent: true, opacity: 0, depthWrite: false, side: T.BackSide, fog: false }));
+    veil.renderOrder = -7; extra.push(veil);            /* over the sky and the far skyline, behind everything in the yard */
     for (const m of extra) { m.visible = false; m.frustumCulled = false; W.scene.add(m); }
     /* their shaders are made now, not on the first slam */
     try { if (W.renderer && W.camera) W.renderer.compile(W.scene, W.camera); } catch (e) { /* made on first use instead */ }
@@ -209,7 +229,22 @@
   }
   const hit = (b, name) => Math.min(rawCap(), SS.bal('bots.boss.' + name, 40) * Math.max(b.dmgMul || 1, 1 + 0.08 * b.brain.level));
 
+  /* the body is whatever the model says it is: nothing below knows how many legs he has or how tall he stands */
+  const spec = (b) => (b.model && b.model.spec) || null;
+  const height = (b) => { const q = spec(b); return q && q.height ? q.height : 6.4; };
+  const eyeY = (b) => { const q = spec(b), a = q && q.anchors && q.anchors.eye; return b.y + (a ? Math.max(2, a[1]) : 4.5); };
+
   /* ---------- state ---------- */
+  /* what this showdown has, by its number (0 = wave 5): each one adds a thing to those before it */
+  const feats = (b, level) => (b.mode === 'showdown' ? level : -1);
+  const GANG = 0, PLATE = 1, DARK = 2, RAGE = 3;
+  const worn = (b) => { const f = b.hp / b.maxHp, ph = N_.phases; return f <= ph[0] ? (f <= ph[1] ? 2 : 1) : 0; };
+  /* his health in a showdown: by its number, not by a formula, so that it can be set against the guns of that wave */
+  const HP_BY = [5400, 9600, 14000, 18500];
+  function health(b, level, hard) {
+    const l = bal('showdown.hpBy', HP_BY), n = l.length - 1, pals = SS.net && SS.net.active && SS.net.mates ? SS.net.mates.length : 0;
+    return l[Math.min(level, n)] * (1 + 0.25 * Math.max(0, level - n)) * hard * (1 + bal('showdown.coop', 0.6) * pals);
+  }
   const diffRow = () => (SS.balance.diffs[SS.game.diff] || SS.balance.diffs.normal);
   function init(b) {
     tune();
@@ -220,11 +255,13 @@
       cd: { sweep: 0.5, slam: 3, charge: 4, cannon: 2.5, stomp: 2, quake: 0 }, gcd: 0.5, anger: 1, phase: 0, tid: 0, stick: 0,
       high: 0, blind: 0, flashAt: -9, ex0: 0, ez0: 0, beat: 0, stride: 0, steps: 0, hug: 0, air: 0, age: 0, alone: 0, stuckT: 0, stuckN: 0, sx: b.x, sz: b.z, detour: 0, breakT: 0, smashT: 0,
       wp: { x: b.x, z: b.z }, wpT: 0, dirX: 0, dirZ: 1, shots: 0, shotT: 0, ringT: -1, ringN: 0, ringDone: {}, losT: 0, los: true, hits: {},
+      show: feats(b, level), chain: 0, skV: 0, skX: 0, skZ: 0, missT: 0, near: false, quiet: 0, call: 0, called: 0, gangT: 0, fightT: 0, armor: b.armor, body: height(b) + 0.5,
       hold: 0, graceT: 0, landed: false, en: null, vy0: 0, burst: false, vaulted: false,
       /* the hunt: fix = he knows where his target is; (fx, fy, fz) the last known spot; lost = seconds without a fix */
       fix: true, guess: false, fid: -1, fx: b.x, fy: 0, fz: b.z, fixT: 0, lost: 0, foundT: 0, sPhase: 0, sT: 0, yaw0: 0, cx: 0, cz: 0, shelled: false, idle: 0
     };
     b.kingClimb = N_.climb;
+    if (k.show >= 0) b.hp = b.maxHp = health(b, level, k.hard);
     b.stagger = 0; b.staggered = 0; b.staggers = 0; b.rage = false;
     const s = b.s || (b.s = {});
     for (const n of ['t', 'move', 'turn', 'attack', 'charge', 'hit', 'dying', 'aim']) if (s[n] === undefined) s[n] = 0;
@@ -245,9 +282,9 @@
      with both claws on the edge, 1 landed; bot.s.edgeY / bot.s.edgeZ are where that edge is, in metres above his feet
      and in front of him. Today's model has no climb pose: bot.s.spawn holds its 'enter' pose in the low,
      shoulder-first half until he is down. */
-  const WALL_TOP = 7.2, BODY = 6.9, BEHIND = 4.7, LAND = 3.4, VAULT = 0.9;      /* BEHIND: far enough back that the leaning pose stays inside the wall */
+  const WALL_TOP = 7.2, BEHIND = 4.7, LAND = 3.4, VAULT = 0.9;      /* BEHIND: far enough back that the leaning pose stays inside the wall */
   const SIDES = [[1, 0], [-1, 0], [0, 1], [0, -1]];              /* the way into the yard from each wall */
-  const RISE = [2.9, 4.1, 5.3, 6.3];                             /* his crown over the wall top after each heave (the low pose eats 1.5 of it) */
+  const RISE = [2.9, 4.1, 5.3, 6.3];                             /* his crown over the wall top after each heave, for a body of 6.9 (the low pose eats 1.5 of it) */
   const ease = (x) => { x = clamp(x, 0, 1); return x * x * (3 - 2 * x); };
   /* Where to come over: a stretch of wall 18 to 45 m from the player whose top they can see, in front of them for
      choice (the warning names the side when it is not), with open ground under it. About 27 m reads best; past 30 m he
@@ -279,10 +316,10 @@
           if (W.los(ex, ey, ez, qx, WALL_TOP + 0.6, qz)) seen += 3;
           if (W.los(ex, ey, ez, qx - nz * 1.8, WALL_TOP + 0.3, qz + nx * 1.8)) seen++;
           if (W.los(ex, ey, ez, qx + nz * 1.8, WALL_TOP + 0.3, qz - nx * 1.8)) seen++;
-          const chest = W.los(ex, ey, ez, lx, 3.3, lz);
+          const chest = W.los(ex, ey, ez, lx, k.body * 0.5, lz);
           if (chest) seen++;
           /* and better not a spot where he is gone again the moment he lands (neither chest nor head in sight) */
-          const score = (seen >= 3 ? (6 - seen) * 30 : seen ? 600 : 5000) + rest + (chest || W.los(ex, ey, ez, lx, 6, lz) ? 0 : 60);
+          const score = (seen >= 3 ? (6 - seen) * 30 : seen ? 600 : 5000) + rest + (chest || W.los(ex, ey, ez, lx, k.body * 0.87, lz) ? 0 : 60);
           if (score < best) {
             best = score; found = true;
             e.wx = wx; e.wz = wz; e.lx = lx; e.lz = lz; e.nx = nx; e.nz = nz; e.x0 = wx - nx * BEHIND; e.z0 = wz - nz * BEHIND;
@@ -303,24 +340,27 @@
     const k = b.brain, p = SS.game.p;
     if (!entrySpot(b, k)) { show(b, true, true); arrive(b); return; }       /* no wall here: he is simply there, roaring */
     const e = k.en;
-    b.x = e.x0; b.z = e.z0; b.y = WALL_TOP - BODY - 0.4; b.yaw = Math.atan2(e.nx, e.nz);
+    b.x = e.x0; b.z = e.z0; b.y = WALL_TOP - k.body - 0.4; b.yaw = Math.atan2(e.nx, e.nz);
     k.sx = b.x; k.sz = b.z; k.wp.x = e.lx; k.wp.z = e.lz;
     show(b, true, false);
-    enter(b, 'warn', bal('warn', 2.1));
+    enter(b, 'warn', bal('warn', 2.1)); k.at = -N_.hush;             /* first nothing at all: no heartbeat, no step */
     b.s.mode = 'enter'; b.s.climb = 0; b.s.spawn = 0.3; b.s.edgeY = WALL_TOP - b.y; b.s.edgeZ = BEHIND; k.beat = 0; k.burst = false;
-    if (SS.hud && SS.hud.toast) SS.hud.toast('He is coming over the wall ' + whereIs(p, e.wx - p.x, e.wz - p.z), 2.4);
+    show(b, false, false);
     say('warn', b);
   }
   /* behind the wall: up it, a heave to every thud */
   function warning(b, k, dt, ctx) {
+    if (k.at < 0) return;                                       /* the short silence */
     const e = k.en, s = b.s, u = Math.min(1, k.at / k.dur), n = RISE.length, f = Math.min(n - 0.001, u * n), i = f | 0;
-    const from = i ? RISE[i - 1] : 0, base = WALL_TOP - BODY - 0.4;
+    const q = k.body / 6.9, from = (i ? RISE[i - 1] : 0) * q, base = WALL_TOP - k.body - 0.4;
     b.x = e.x0; b.z = e.z0; b.yaw = Math.atan2(e.nx, e.nz);
-    b.y = base + from + (RISE[i] - from) * ease((f - i) / 0.6);
+    b.y = base + from + (RISE[i] * q - from) * ease((f - i) / 0.6);
     show(b, true, false);
     s.mode = 'enter'; s.climb = 0.7 * u; s.spawn = 0.58; s.edgeY = WALL_TOP - b.y; s.edgeZ = BEHIND; s.move = 0;
     if (ctx.attack !== false) dread(0.3 + 0.6 * u);
     if (k.at >= k.beat) {
+      const p = SS.game.p;
+      if (!k.beat && p && SS.hud && SS.hud.toast) SS.hud.toast('He is coming over the wall ' + whereIs(p, e.wx - p.x, e.wz - p.z), 2.4);
       k.beat += k.dur / n;
       snd('boss_step', 0.6 + 0.4 * u); shakeBy(b, null, 0.3 + 0.3 * u);
       /* the claw that has just taken hold of the edge, and what it breaks off */
@@ -413,7 +453,7 @@
         if (c2 < 1 || r2 < 1 || c2 > N - 2 || r2 > N - 2 || W.cellH(c2, r2) > 0.3) continue;
         const x = cellX(c2), z = cellX(r2), d = hypot(x - k.fx, z - k.fz) + hypot(x - b.x, z - b.z) * 0.3;
         if (d >= best || hypot(x - b.x, z - b.z) < 5) continue;
-        if (W.los(b.x, b.y + 4.5, b.z, x, 1.2, z)) continue;       /* he can see that one is empty */
+        if (W.los(b.x, eyeY(b), b.z, x, 1.2, z)) continue;       /* he can see that one is empty */
         best = d; k.cx = x; k.cz = z;
       }
     }
@@ -466,16 +506,17 @@
   let shakeFn = null;
   function shakeBy(b, t, amount) {
     const p = SS.game.p, d = t ? hypot(t.x - b.x, t.z - b.z) : p ? hypot(p.x - b.x, p.z - b.z) : 10;
-    const k = d < 8 ? 1 : d < 18 ? 0.55 : d < 32 ? 0.28 : d < 50 ? 0.12 : 0;
+    const k = d < 5 ? 1 : d < 50 ? Math.pow(1 - (d - 5) / 45, 1.8) : 0;      /* you feel how far off he is */
     if (k && (shakeFn || SS.player)) (shakeFn || SS.player.shake)(amount * k);
   }
   const listenerDist = (b) => { const p = SS.game.p; return p ? hypot(p.x - b.x, p.z - b.z) : 10; };
 
   function footfall(b) {
     const d = listenerDist(b);
+    const run = b.s.mode === 'charge' && b.brain && b.brain.struck;
     snd('boss_step', clamp(1 - d / 55, 0.14, 1));
-    shakeBy(b, null, 0.24);
-    if (SS.fx.stomp) SS.fx.stomp(b.x, b.y, b.z, 1.1);
+    shakeBy(b, null, run ? 0.55 : 0.28);
+    if (SS.fx.stomp) SS.fx.stomp(b.x, b.y, b.z, run ? 2 : 1.1);
   }
   /* barrels and crates in his way go; he does not notice */
   function smash(b) {
@@ -497,8 +538,8 @@
     let dx = k.wp.x - b.x, dz = k.wp.z - b.z, want = Math.atan2(dx, dz);
     if (k.detour) { want += k.detour * 1.5; }
     const err = turn(b, k, dt, want, N_.turn * Math.sqrt(k.anger));
-    const far = hypot(gx - b.x, gz - b.z) > N_.farDist ? N_.farStride : 1;
-    let v = N_.speed * k.speed * k.anger * (1 + 0.08 * k.phase) * far * mul;
+    const off = hypot(gx - b.x, gz - b.z), far = off > N_.far2 ? N_.stride2 : off > N_.farDist ? N_.farStride : 1;
+    let v = N_.speed * k.speed * k.anger * (1 + 0.08 * k.phase) * (k.phase && k.show >= PLATE ? N_.broken : 1) * far * mul;
     v *= Math.abs(err) > 1.7 ? 0.3 : Math.abs(err) > 0.8 ? 0.65 : 1;
     move(b, k, dt, Math.sin(b.yaw) * v, Math.cos(b.yaw) * v, climb);
     b.s.move = clamp(v / 4.6, 0, 1);
@@ -522,15 +563,20 @@
   }
 
   /* ---------- the attacks ---------- */
-  function startAttack(b, k, name, dur) {
+  function startAttack(b, k, name, dur, again) {
     enter(b, name, dur * clamp(1.2 - 0.2 * k.hard, 0.95, 1.08));
-    k.cd[name] = bal('cd.' + name, { sweep: 2.4, slam: 7, charge: 9, cannon: 5.5, stomp: 4, quake: 3.5 }[name]) / (k.hard * k.anger);
+    k.cd[name] = bal('cd.' + name, { sweep: 2.4, slam: 8, charge: 7.5, cannon: 8, stomp: 4, quake: 3.5 }[name]) / (k.hard * k.anger);
     snd(name === 'charge' ? 'boss_charge' : name === 'cannon' ? 'bot_charge' : 'bot_windup', 1);
-    if (name === 'charge') { say('charge', b); tip('charge', 'CHARGE: step sideways'); }
+    if (name === 'charge') {
+      say('charge', b); tip('charge', 'He crouches, then he runs: step aside');
+      k.missT = 0; k.near = false; k.quiet = 0; k.turnIn = 1.3;
+      if (k.show >= RAGE && k.phase >= 2 && !again) k.chain = N_.chain;
+    }
     if (name === 'slam') tip('slam', 'JUMP the ring');
   }
   function choose(b, k, ctx, t, d, dt) {
-    const dy = t.y - b.y, ang = Math.abs(angDiff(Math.atan2(t.x - b.x, t.z - b.z), b.yaw));
+    /* a hop is not a perch: jumping on the spot does not keep him off */
+    const under = W.heightAt(t.x, t.z), dy = (t.y - under < 3.5 ? under : t.y) - b.y, ang = Math.abs(angDiff(Math.atan2(t.x - b.x, t.z - b.z), b.yaw));
     k.hug = d < b.r + 2.4 && ang > 1.1 && Math.abs(dy) < 3 ? k.hug + dt : 0;
     if (k.gcd > 0 || clock < k.hold) return false;
     const cd = k.cd, reach = b.r + N_.reach, calm = clock < k.graceT;      /* after the entrance: he only walks at you */
@@ -538,10 +584,10 @@
     if (cd.sweep <= 0 && d < reach - 0.5 && ang < 1 && Math.abs(dy) < 3.6) { startAttack(b, k, 'sweep', 0.9); return true; }
     if (calm) return false;
     if (cd.slam <= 0 && d < 10 && d > reach - 1.5 && Math.abs(dy) < 2) { startAttack(b, k, 'slam', 1.2); return true; }
-    if (cd.charge <= 0 && d > 9 && d < 34 && Math.abs(dy) < 1.2 && ang < 0.8 && clearWalk(b.x, b.z, t.x, t.z, 0.1 + N_.climb, 1)) { startAttack(b, k, 'charge', 1.1); return true; }
+    if (cd.charge <= 0 && d > 8 && d < 36 && Math.abs(dy) < 1.2 && ang < 0.8 && clearWalk(b.x, b.z, t.x, t.z, 0.1 + N_.climb, 1)) { startAttack(b, k, 'charge', N_.crouch); return true; }
     /* over cover he shells only what he has seen or heard, or a perch: a fix that came with the bark sends him walking */
     const blind = k.blind > 3 && !k.guess;
-    if (cd.cannon <= 0 && ((d > 16 || dy > 2 || k.air > 1.2 || blind) && (k.los || dy > 2 || blind))) { startAttack(b, k, 'cannon', 1.1); return true; }
+    if (cd.cannon <= 0 && (((d > 16 && cd.charge > 1.5) || dy > 2 || k.air > 1.2 || blind) && (k.los || dy > 2 || blind))) { startAttack(b, k, 'cannon', 1.1); return true; }
     return false;
   }
 
@@ -604,43 +650,82 @@
     }
   }
 
+  /* THE PLOW. Crouched he turns after you and draws his lane; the last 0.45 s the lane stands still. Then he runs, bending a
+     little toward you until you are beside him. He stops for nothing he can step over; crates and barrels go under him. */
   function charge(b, k, dt, ctx, t) {
-    const s = b.s, wind = k.dur;
+    const s = b.s, wind = k.dur, set = Math.min(0.45, wind * 0.5);
     if (k.at < wind) {
       s.attack = s.charge = k.at / wind;
-      if (k.at < wind - 0.45) turn(b, k, dt, Math.atan2(t.x - b.x, t.z - b.z), 1.2);
+      if (k.at < wind - set) turn(b, k, dt, Math.atan2(t.x - b.x, t.z - b.z), k.turnIn);
       k.dirX = Math.sin(b.yaw); k.dirZ = Math.cos(b.yaw);
       if (lane) {
         lane.visible = true; lane.position.set(b.x, b.y + 0.07, b.z); lane.rotation.y = b.yaw;
-        lane.scale.set(b.r * 1.7, 1, 6 + 26 * s.attack); lane.material.opacity = k.at < wind - 0.45 ? 0.3 : 0.7;
+        lane.scale.set(b.r * 1.7, 1, 6 + 26 * s.attack); lane.material.opacity = k.at < wind - set ? 0.3 : 0.7;
       }
       return;
     }
-    if (!k.struck) { k.struck = true; hideMarks(); snd('boss_roar', 0.6); }
+    if (!k.struck) { k.struck = true; hideMarks(); k.skV = 0; snd('boss_roar', 0.75); shakeBy(b, t, 0.5); if (SS.fx.stomp) SS.fx.stomp(b.x, b.y, b.z, 3); }
     s.attack = 1; s.move = 1;
-    const v = N_.charge;
+    const run = k.at - wind, v = N_.charge * (k.show >= PLATE && k.phase ? 1.08 : 1) * Math.min(1, 0.6 + 1.6 * run);
+    const ox = t.x - b.x, oz = t.z - b.z, ahead = ox * k.dirX + oz * k.dirZ;
+    if (ahead > 3 && !k.missT) {
+      turn(b, k, dt, Math.atan2(ox, oz), N_.steer);
+      k.dirX = Math.sin(b.yaw); k.dirZ = Math.cos(b.yaw);
+    }
     const free = move(b, k, dt, k.dirX * v, k.dirZ * v, b.kingClimb);
     if ((!b.model || typeof s.steps !== 'number') && (k.stride += v * dt) >= 4) { k.stride = 0; footfall(b); }
-    if ((k.smashT -= dt) <= 0) { k.smashT = 0.08; smash(b); }
+    if ((k.smashT -= dt) <= 0) {
+      k.smashT = 0.06; smash(b);
+      if (SS.fx.smoke) SS.fx.smoke(b.x - k.dirX * 1.5, b.y + 0.4, b.z - k.dirZ * 1.5, 1.8, 0.7);
+    }
     for (const q of targets(ctx)) {
       const qx = q.x - b.x, qz = q.z - b.z, on = qx * k.dirX + qz * k.dirZ, R = b.r + 0.7;
       if (on <= 0 || q.y - b.y >= 3 || q.y - b.y <= -2.5) continue;
       if (hypot(qx, qz) >= R) {
-        /* his chest is not there yet, but the claws he carries in front of it are. They land it for him, unless you are on
+        /* his chest is not there yet, but the arms he carries in front of it are. They land it for him, unless you are on
            your way out: whoever would be clear when the chest arrives has dodged, as ever */
         const off = qx * k.dirZ - qz * k.dirX, slip = (q.vx || 0) * k.dirZ - (q.vz || 0) * k.dirX;
         if (Math.abs(off) >= R || !within(b, q.x, q.y + EYE, q.z, GAP + v * dt)) continue;
         if (Math.abs(off + slip * Math.max(0, on - Math.sqrt(R * R - off * off)) / v) >= R) continue;
       }
-      if (hurt(b, ctx, q, 'charge', hit(b, 'charge'), 20)) { s.charge = 0; recover(b, 1, false); k.landed = true; if (isMe(ctx, q)) fling(b, k.dirX, k.dirZ); return; }
+      if (hurt(b, ctx, q, 'charge', hit(b, 'charge'), 20)) {
+        s.charge = 0; k.chain = 0; recover(b, 1, false); k.landed = true; shakeBy(b, q, 1); snd('boss_slam', 1);
+        if (isMe(ctx, q)) fling(b, k.dirX, k.dirZ);
+        return;
+      }
     }
     if (!free) {                               /* into something he cannot step over: the free window */
-      s.charge = 0; s.attack = 0; shakeBy(b, t, 0.8); snd('boss_slam', 1); snd('boss_stagger', 0.7);
+      s.charge = 0; s.attack = 0; k.chain = 0; shakeBy(b, t, 0.9); snd('boss_slam', 1); snd('boss_stagger', 0.7);
       if (SS.fx.stomp) SS.fx.stomp(b.x + k.dirX * 2, b.y, b.z + k.dirZ * 2, 2.6);
       if (SS.fx.scrap) SS.fx.scrap(b.x + k.dirX * 2.4, b.y + 2.5, b.z + k.dirZ * 2.4, 18, 0x7b8499, 8, 0.3);
-      enter(b, 'dazed', bal('dazed', 2.4)); s.open = 1;
       k.hits.crash = (k.hits.crash || 0) + 1;
-    } else if (k.at > wind + 2.6) { s.charge = 0; recover(b, 1.2, true); }
+      daze(b, k, bal('dazed', 2.4));
+      return;
+    }
+    /* you stepped aside: the wind of him, then he digs his heels in, dazed, still sliding */
+    if (ahead < 0 && !k.missT) {
+      k.missT = k.at;
+      if (hypot(ox, oz) < 6) { k.near = true; shakeBy(b, t, 0.7); snd('melee_swing', 1); }
+    }
+    if ((k.missT && k.at > k.missT + 0.22) || run > 2.6) {
+      s.charge = 0; k.hits.miss = (k.hits.miss || 0) + 1;
+      k.skV = v; k.skX = k.dirX; k.skZ = k.dirZ;
+      snd('boss_slam', 0.6);
+      if (SS.fx.sparks) SS.fx.sparks(b.x + k.dirX * 1.5, b.y + 0.3, b.z + k.dirZ * 1.5, 24, 0xffa040, 9, 0.5);
+      if (k.chain > 0) { k.chain--; startAttack(b, k, 'charge', bal('plow.turn', 0.95), true); k.turnIn = 4.2; snd('boss_roar', 0.5); }
+      else daze(b, k, k.show >= RAGE && k.phase >= 2 ? bal('dazedRage', 2.8) : bal('dazedMiss', 1.6));
+    }
+  }
+  function daze(b, k, secs) {
+    enter(b, 'dazed', secs); b.s.open = 1; b.s.attack = 0;
+    k.cd.charge = Math.min(k.cd.charge, secs + N_.again);       /* a miss does not send him away: the next one is already coming */
+  }
+  /* heels dug in: what is left of a run */
+  function skid(b, k, dt) {
+    if (k.skV < 0.5) return;
+    if (!move(b, k, dt, k.skX * k.skV, k.skZ * k.skV, b.kingClimb)) k.skV = 0;
+    if (SS.fx.sparks && (k.at * 20 | 0) !== ((k.at - dt) * 20 | 0)) SS.fx.sparks(b.x + k.skX, b.y + 0.15, b.z + k.skZ, 4, 0xffa040, 5, 0.35);
+    k.skV *= Math.max(0, 1 - 5.5 * dt);
   }
 
   /* shells: B.fireShot does the direct hit; a near miss still splashes */
@@ -813,12 +898,13 @@
     if (k.act === 'vault') { vaulting(b, k, dt, ctx); return; }
     const real = pickTarget(b, k, ctx, dt);
     k.air = real.y - W.heightAt(real.x, real.z) > 0.8 ? k.air + dt : 0;
-    if ((k.losT -= dt) <= 0) { k.losT = 0.25; k.los = W.los(b.x, b.y + 4.5, b.z, real.x, real.y + 1.3, real.z); }
+    if ((k.losT -= dt) <= 0) { k.losT = 0.25; k.los = W.los(b.x, eyeY(b), b.z, real.x, real.y + 1.3, real.z); }
     k.blind = k.los ? 0 : k.blind + dt;
     /* everything below aims at t: the target itself while he sees it, else the place he last knew */
     const t = track(b, k, dt, ctx, real), dx = t.x - b.x, dz = t.z - b.z, d = hypot(dx, dz) || 0.01;
     s.search += ((k.fix ? 0 : 1) - s.search) * Math.min(1, 5 * dt);
-    if (k.fix) s.look *= Math.max(0, 1 - 8 * dt);
+    /* he watches you: his head stays on you while his body takes the long way round */
+    if (k.fix) s.look += ((k.act === 'walk' && !k.leaving ? clamp(angDiff(Math.atan2(dx, dz), b.yaw), -1.2, 1.2) : 0) - s.look) * Math.min(1, 6 * dt);
     /* time spent sitting high up; dropping off for a hop does not reset it */
     k.high = real.y >= N_.flush ? k.high + dt : Math.max(0, k.high - 2 * dt);
     if (k.high > (SS.game.diff === 'chill' ? 3.8 : 2.4) && k.cd.quake <= 0 && !k.leaving && ctx.attack !== false && k.fix && clock >= k.hold &&
@@ -826,10 +912,14 @@
       s.open = 0; s.charge = 0; k.beat = 0;
       startAttack(b, k, 'quake', 1.2);
     }
-    s.aim = clamp(Math.atan2(t.y + 1.2 - (b.y + 4.5), d), -0.7, 0.7);
+    s.aim = clamp(Math.atan2(t.y + 1.2 - eyeY(b), d), -0.7, 0.7);
     /* the heartbeat drops while he has lost you and jumps when he finds you */
     if (k.foundT > 0) k.foundT -= dt;
-    if (ctx.attack !== false) dread(k.foundT > 0 ? 1 : clamp(1 - (listenerDist(b) - 4) / 41, 0.04, 1) * (k.fix ? 1 : 0.3));
+    /* the heartbeat stops before he drops into his crouch */
+    const due = k.act === 'walk' && k.fix && k.cd.charge < 0.7 && k.gcd < 0.7 && d > 8 && d < 36 && clock >= k.graceT - 0.7 && k.quiet < 1.6;
+    if (due) k.quiet += dt; else if (k.act === 'walk' && k.cd.charge > 1) k.quiet = 0;
+    k.fightT += dt; skid(b, k, dt);
+    if (ctx.attack !== false && !due) dread(k.foundT > 0 ? 1 : clamp(1 - (listenerDist(b) - 4) / 41, 0.04, 1) * (k.fix ? 1 : 0.3));
     shockRing(b, k, dt, ctx);
     splashes(b, dt, ctx);
     flyLobs(b, dt, ctx);
@@ -852,6 +942,8 @@
         if (k.at >= k.dur) { s.attack = 0; k.graceT = clock + N_.gEnter; enter(b, 'walk', 0); }
         break;
       case 'walk': {
+        gang(b, k, t);
+        if (k.act !== 'walk') break;
         if (!k.fix && !k.leaving) { search(b, k, dt, ctx, t, d); break; }
         if (choose(b, k, ctx, t, d, dt)) break;
         /* close enough to claw, far enough that his bulk is not inside your eyes */
@@ -873,7 +965,7 @@
         if (k.landed) {                      /* after a charge that landed he gives ground, so that you see what hit you */
           const v = 4 * clamp((SEEN - d) / 1.5, 0, 1);
           move(b, k, dt, -dx / d * v, -dz / d * v, b.kingClimb); s.move = Math.min(0.6, v / 4.6);
-        } else if (d > b.r + 2.4) walk(b, k, dt, t.x, t.z, 0.3);
+        } else if (d > b.r + 2.4) walk(b, k, dt, t.x, t.z, 0.5);
         else { move(b, k, dt, Math.cos(b.yaw) * 0.9, -Math.sin(b.yaw) * 0.9, b.kingClimb); s.move = 0.3; }   /* shifts his weight round you */
         if (k.at >= k.dur) { s.open = 0; s.attack = 0; enter(b, 'walk', 0); }
         break;
@@ -957,8 +1049,11 @@
       }
       return true;
     }
-    const amount = open ? dmg * bal('dazedBonus', 1.6) : dmg;
-    const left = b.hp - amount, ph = bal('showdown.phases', [0.66, 0.33]);
+    /* he comes apart: past wearAt seconds every hit counts for more, so a fight never drags on */
+    let amount = (open ? dmg * bal('dazedBonus', 1.6) : dmg) * (1 + Math.max(0, k.fightT - N_.wearAt) / N_.wearBy);
+    const ph = N_.phases;
+    if (k.phase < ph.length) amount = Math.min(amount, Math.max(0, b.hp - b.maxHp * ph[k.phase]) + 0.001);      /* no blow skips a phase */
+    const left = b.hp - amount;
     if (left <= 0) {
       if (!k.over) { k.over = true; hideMarks(); clearLobs(); k.ringT = -1; say('dead', b); }
     } else if (k.phase < ph.length && left <= b.maxHp * ph[k.phase]) {
@@ -966,26 +1061,126 @@
       b.s.charge = 0; b.s.open = 0;
       enter(b, 'roar', 1.3); snd('boss_roar', 1); shakeBy(b, null, 0.6);
       say('phase', b);
-      k.drones = 1 + k.phase;                    /* called in from the next tick */
+      k.skV = 0; k.chain = 0; k.call = 1 + k.phase; k.cd.charge = Math.min(k.cd.charge, 2.5);      /* henchmen: from the next tick */
     }
-    return open ? amount : undefined;
+    return amount;
   };
 
-  /* drones answer a phase roar (outside onDamage: the robot list must not grow under a shot) */
+  /* ---------- henchmen: light fast ones that hound you while he comes on ---------- */
+  const thugs = () => { let n = 0; for (const o of B.list) if (o.type === 'bruiser' && !o.dead) n++; return n; };
+  /* between phases: an opening call from the second showdown on, and another when the last lot is scrap */
+  function gang(b, k, t) {
+    if (k.show < PLATE || k.leaving || k.call > 0 || clock < k.graceT || clock < k.gangT || k.called >= 4 + 2 * k.show || thugs()) return;
+    k.call = 2;
+    enter(b, 'roar', 1); snd('boss_roar', 0.8); shakeBy(b, t, 0.4);
+  }
+  const at = { x: 0, y: 0, z: 0 };
+  /* outside onDamage and the attacks: the robot list must not grow under a shot */
+  function callIn(b, k, ctx) {
+    const n = Math.min(k.call, N_.gang - thugs());
+    k.call = 0; k.gangT = clock + N_.gangCd;
+    if (n <= 0) return;
+    k.called += n;
+    tip('gang', 'Henchmen: fast, but thin');
+    say('henchmen', b);
+    if (B.henchmen) { B.henchmen(b, n); return; }
+    for (let i = 0, done = 0; i < 12 && done < n; i++) {
+      const a = b.yaw + (i & 1 ? -1 : 1) * (0.9 + 0.45 * (i >> 1)), R = b.r + 2.2;
+      at.x = clamp(b.x + Math.sin(a) * R, -W.HALF + 4, W.HALF - 4); at.z = clamp(b.z + Math.cos(a) * R, -W.HALF + 4, W.HALF - 4);
+      if (W.heightAt(at.x, at.z) > 0.3) continue;
+      if (ctx.spawn) ctx.spawn('bruiser', at.x, at.z); else B.spawn('bruiser', at.x, at.z, {});
+      done++;
+    }
+  }
   const baseUpdate = K.update;
   K.update = function (b, dt, ctx) {
     baseUpdate(b, dt, ctx);
-    const k = b.brain;
-    if (k.drones > 0 && ctx.spawn && !b.dead) {
-      const a = k.drones * 2.1;
-      ctx.spawn('drone', clamp(b.x + Math.cos(a) * 5, -W.HALF + 6, W.HALF - 6), clamp(b.z + Math.sin(a) * 5, -W.HALF + 6, W.HALF - 6));
-      k.drones--;
-    }
+    if (b.brain.call > 0 && !b.dead) callIn(b, b.brain, ctx);
   };
+
+  /* ---------- what everybody sees of a showdown (host, solo and guest alike), from his health and the wave alone ---------- */
+  const NIGHT = { fog: null, base: null, near: 0, far: 0, lamps: [], gun: [], halo: [], k: 0, on: false, flick: 0 };
+  const lampsOf = (sc, out, low) => { out.length = 0; if (sc) for (const l of sc.children) if (l.isHemisphereLight || l.isAmbientLight || l.isDirectionalLight) out.push({ l, v: l.intensity, low }); };
+  /* the yard's flood lamps are glowing pictures: found once when a run starts, faded by their opacity (the cyan hook marks stay lit) */
+  function halos() {
+    if (NIGHT.halo.length || !W.scene || !W.tex) return;
+    W.scene.traverse((o) => {
+      const m = o.material;
+      if (m && m.map && m.map === W.tex.glow && m.transparent && !m.isSpriteMaterial && m.color && m.color.r > 0.9 && m.color.b < 0.5 && (o.isPoints || o.isMesh) && !NIGHT.halo.some((q) => q.m === m)) NIGHT.halo.push({ m, v: m.opacity });
+    });
+  }
+  function night(on, dt) {
+    const f = W.scene && W.scene.fog;
+    if (!f || !veil) return;
+    if (W.layout !== 'yard') {                    /* another place has set its own light: only the gun's is ours to give back */
+      if (NIGHT.k > 0) { NIGHT.k = 0; NIGHT.on = false; veil.visible = false; for (const q of NIGHT.gun) q.l.intensity = q.v; for (const q of NIGHT.halo) q.m.opacity = q.v; }
+      return;
+    }
+    if (!NIGHT.k) {
+      if (!on) return;
+      if (!NIGHT.fog) { NIGHT.fog = f.color.clone(); NIGHT.base = f.color.clone().setHex(0x04050a); }
+      NIGHT.fog.copy(f.color); NIGHT.near = f.near; NIGHT.far = f.far;
+      lampsOf(W.scene, NIGHT.lamps, bal('dark.light', 0.16)); lampsOf(SS.vm && SS.vm.scene, NIGHT.gun, 0.4);
+    }
+    if (on !== NIGHT.on) {
+      NIGHT.on = on; snd('breaker', 1);
+      if (SS.game.mode === 'play' && SS.hud && SS.hud.toast) SS.hud.toast(on ? 'Lights out. Watch for his fire' : 'The lights are back', 2.4);
+    }
+    NIGHT.k = clamp(NIGHT.k + (on ? dt / 1.1 : -dt / 0.8), on ? 0.001 : 0, 1);
+    NIGHT.flick += dt;
+    let k = NIGHT.k;
+    if (on && k < 1) k *= Math.sin(NIGHT.flick * 31) + Math.sin(NIGHT.flick * 19) > -0.2 ? 1 : 0.35;      /* the lamps fail, they are not dimmed */
+    for (const q of NIGHT.lamps) q.l.intensity = q.v * (1 - k * (1 - q.low));
+    for (const q of NIGHT.gun) q.l.intensity = q.v * (1 - k * (1 - q.low));
+    for (const q of NIGHT.halo) q.m.opacity = q.v * (1 - 0.92 * k);
+    f.color.copy(NIGHT.fog).lerp(NIGHT.base, k); f.near = NIGHT.near + (9 - NIGHT.near) * k; f.far = NIGHT.far + (62 - NIGHT.far) * k;
+    veil.visible = k > 0; veil.material.opacity = 0.93 * k;
+    if (W.camera) veil.position.copy(W.camera.position);
+  }
+  let moodId = -1, moodPh = 0;
+  function mood(dt) {
+    const G = SS.game, b = G.mode === 'menu' ? null : upKing(), show = b ? (b.brain ? b.brain.show : feats(b, Math.max(0, Math.floor(((G.wave || 1) - 1) / 5)))) : -1;
+    if (show < 0) { night(false, dt); moodId = -1; return; }
+    const ph = worn(b), s = b.s;
+    if (b.id !== moodId) { moodId = b.id; moodPh = 0; if (!b.brain) b.kingPlate = b.armor; }
+    /* every phase takes a layer of plate off him */
+    b.armor = Math.max(1, (b.brain ? b.brain.armor : b.kingPlate) - ph);
+    if (!b.brain) { s.rage = ph > 0; if (s.open !== undefined) { s.openBy = 'brain'; s.open = s.mode === 'dazed' || s.mode === 'stagger' ? 1 : 0; } }
+    s.broken = show >= PLATE && ph > 0 ? 1 : 0;
+    if (ph > moodPh && G.mode === 'play') {
+      if (ph === 1 && show >= PLATE) {
+        shoulder(b);
+        if (SS.fx.scrap) SS.fx.scrap(at.x, at.y, at.z, 34, 0x4a4f5c, 9, 0.42);
+        if (SS.fx.sparks) SS.fx.sparks(at.x, at.y, at.z, 40, 0xffc060, 11, 0.6);
+        snd('boss_stagger', 0.8);
+        if (show < DARK && SS.hud && SS.hud.toast) SS.hud.toast('His shoulder plate is off. He is faster', 2.6);
+      }
+      if (ph === 2 && show >= RAGE && SS.hud && SS.hud.toast) SS.hud.toast('RAGE RUN: keep stepping aside', 2.8);
+    }
+    moodPh = ph;
+    night(show >= DARK && (ph === 1 || (ph === 2 && show > RAGE)), dt);
+    s.dark = NIGHT.k;
+    /* his furnace is the only lamp left: the effects' own spare light (no new light, no new shader), carried in his chest */
+    if (NIGHT.k > 0.2 && SS.fx.flash) {
+      const a = spec(b) && spec(b).anchors && spec(b).anchors.core, sin = Math.sin(b.yaw), cos = Math.cos(b.yaw), z = (a ? a[2] : 1.8) + 0.9;
+      SS.fx.flash(b.x + (a ? a[0] : 0) * cos + z * sin, b.y + (a ? a[1] : 2.7), b.z - (a ? a[0] : 0) * sin + z * cos, 0xff6a24, NIGHT.k * (2.1 + 0.35 * Math.sin(b.t * 9)), 0.25);
+    }
+  }
+  /* the widest thing high up on him */
+  function shoulder(b) {
+    let h = null;
+    for (const q of b.def.hit) if (!q.crit && q.y > height(b) * 0.5 && (!h || Math.abs(q.x) > Math.abs(h.x))) h = q;
+    const sin = Math.sin(b.yaw), cos = Math.cos(b.yaw), x = h ? h.x : 1.5, z = h ? h.z : 0;
+    at.x = b.x + x * cos + z * sin; at.y = b.y + (h ? h.y + 0.4 : 4); at.z = b.z - x * sin + z * cos;
+  }
+  if (W && W.update) {
+    const tick = W.update;
+    W.update = function (dt) { tick.apply(this, arguments); mood(dt); };
+  }
 
   /* ---------- solid to the eye ---------- */
   /* The player's collision knows only the yard, so the King could walk his plates over the camera. His footprint at eye
-     height is a set of circles: every hit sphere cut at that height, his trunk, and the hind legs that have no sphere. */
+     height is a set of circles: every hit sphere cut at that height, his trunk, and hind legs if this body has them. */
   const GAP = 0.6, EYE = 1.62, SEEN = 7;             /* SEEN: from here he fits in the view */
   const cut = [];
   for (let i = 0; i < 16; i++) cut.push({ x: 0, z: 0, r: 0 });
@@ -1002,8 +1197,8 @@
       const R = h.r + gap, dy = h.y - up;
       if (Math.abs(dy) < R) put(b, sin, cos, h.x, h.z, Math.sqrt(R * R - dy * dy));
     }
-    if (up > -1 && up < 5.2) put(b, sin, cos, 0, 0, b.r + gap);
-    if (up > -1 && up < 3.4) { put(b, sin, cos, 2.4, -2.2, 0.5 + gap); put(b, sin, cos, -2.4, -2.2, 0.5 + gap); }
+    if (up > -1 && up < height(b) * 0.82) put(b, sin, cos, 0, 0, b.r + gap);
+    if (up > -1 && up < 3.4 && b.model && b.model.parts && b.model.parts.thigh2) {          /* a body on four legs */ put(b, sin, cos, 2.4, -2.2, 0.5 + gap); put(b, sin, cos, -2.4, -2.2, 0.5 + gap); }
   }
   const inCut = (x, z) => { for (let i = 0; i < cuts; i++) { const c = cut[i], dx = x - c.x, dz = z - c.z; if (dx * dx + dz * dz < c.r * c.r - 1e-6) return true; } return false; };
   function within(b, x, y, z, gap) { slice(b, y, gap); return inCut(x, z); }
@@ -1072,7 +1267,7 @@
       if (far >= 6) break;
     }
     if (p.sliding) { p.sliding = false; SS.emit('slide', false); }
-    p.vx = Math.sin(a) * 17; p.vz = Math.cos(a) * 17; p.vy = Math.max(p.vy, 4.5); p.grounded = false;
+    p.vx = Math.sin(a) * 15; p.vz = Math.cos(a) * 15; p.vy = Math.max(p.vy, 9); p.grounded = false;
   }
   const upKing = () => { for (const b of B.list) if (b.type === 'boss' && !b.dead && b.brain !== null && b.def) return b; return null; };
   function solid(name) {
@@ -1129,11 +1324,11 @@
   K.reset = function () {
     for (const q of shells) q.on = false;
     for (const id in mercy) delete mercy[id];
-    clock = 0; dreadAt = 0; flowKey = -1; noiseT = -9;
+    clock = 0; dreadAt = 0; moodId = -1; NIGHT.on = false; night(false, 9); flowKey = -1; noiseT = -9;
     for (const n in said) delete said[n];
     tune();
     hideMarks(); clearLobs();
   };
   tune();
-  SS.on('start', () => { build(); deathView(); K.reset(); });
+  SS.on('start', () => { build(); halos(); deathView(); K.reset(); });
 })();

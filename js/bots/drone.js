@@ -163,6 +163,16 @@
     side(armor, slabA, [[0.26, 0.29], [0.02, 0.37], [-0.27, 0.23], [-0.23, 0.18], [0.02, 0.29], [0.22, 0.25]], 0.09, 0, 0.012);   /* crest */
     armor.box(iron, 0.3, 0.04, 0.2, 0, -0.34, 0.1, 0.1, 0, 0);                                  /* belly pan under the guns */
 
+    /* the Heavy (tier 2; bots.js shows this part): two burning vents raked back like fins, and a prow of teeth */
+    const heavy = body.part('heavy', 0, 0, 0), ember = K.glow(0xffa22a), emberHot = K.glow(0xffe9b0);
+    for (const s of [-1, 1]) {
+      const a = [s * 0.17, 0.2, -0.06], b = [s * 0.34, 0.78, -0.5], at = (t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+      rod(heavy, iron, a, at(0.35), 0.08, 7); rod(heavy, ember, at(0.35), at(0.92), 0.05, 6); rod(heavy, iron, at(0.9), at(1.06), 0.068, 7); rod(heavy, emberHot, at(1.055), at(1.08), 0.05, 6);
+      for (const q of [0.48, 0.66]) rod(heavy, black, at(q), at(q + 0.05), 0.064, 7);
+      rod(heavy, ember, [s * 0.33, -0.02, 0.2], [s * 0.33, -0.02, -0.12], 0.02, 4);
+    }
+    heavy.node.visible = false;
+
     return {
       anchors: { muzzle: [0, -0.29, 0.62], eye: [0, -0.005, 0.44], core: [0, 0, 0.08] },
       parts: {
