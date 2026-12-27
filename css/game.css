@@ -1,0 +1,832 @@
+:root {
+  /* Layout: full-bleed 3D view. HUD pinned to the corners. Menus are a tilted junkyard signboard on the left, the live arena stays visible on the right. */
+  --ink: #0b0d1e;
+  --panel: #171a3c;
+  --paper: #f3ead7;
+  --you: #39e6ff;      /* yours: your shots, your meters */
+  --danger: #ff3d7f;   /* everything that hurts */
+  --hazard: #ffc21a;   /* junkyard yellow */
+  --rust: #ff7a3d;
+  --font-display: 'Bungee', 'Arial Black', Impact, sans-serif;
+  --font-body: 'Barlow Semi Condensed', 'Arial Narrow', 'Segoe UI', sans-serif;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; overflow: hidden; background: var(--ink); color: var(--paper); }
+body { font-family: var(--font-body); font-weight: 500; font-size: 16px; line-height: 1.35; }
+[hidden] { display: none !important; }
+
+#game { position: relative; width: 100%; height: 100%; overflow: hidden; user-select: none; -webkit-user-select: none; touch-action: none; -webkit-touch-callout: none; }
+#view { position: absolute; inset: 0; width: 100%; height: 100%; display: block; outline: none; }
+#vignette { position: absolute; inset: 0; pointer-events: none; opacity: 0; background: radial-gradient(ellipse at center, rgba(255,61,127,0) 45%, rgba(255,61,127,.75) 100%); }
+#vignette.low { animation: lowpulse 1.1s ease-in-out infinite; }
+@keyframes lowpulse { 0%,100% { opacity: .12; } 50% { opacity: .42; } }
+
+button { font: inherit; color: inherit; cursor: pointer; }
+button:focus-visible, input:focus-visible { outline: 3px solid var(--you); outline-offset: 3px; }
+
+/* ---------- HUD ---------- */
+#hud { position: absolute; inset: 0; pointer-events: none; font-variant-numeric: tabular-nums; text-shadow: 0 2px 0 rgba(11,13,30,.9); }
+.hud-tl { position: absolute; left: max(16px, env(safe-area-inset-left)); top: 14px; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.hp { display: flex; align-items: center; gap: 10px; position: relative; }
+.hp-label { font-weight: 700; font-size: 13px; letter-spacing: .14em; text-transform: uppercase; color: var(--you); }
+.hp-bar { position: relative; width: clamp(96px, 14vw, 240px); height: 18px; border: 2px solid var(--paper); background: rgba(11,13,30,.6); transform: skewX(-14deg); overflow: hidden; }
+.hp-bar > div { position: absolute; left: 0; top: 0; bottom: 0; width: 100%; }
+#hp-lag { background: var(--paper); }
+#hp-fill { background: var(--you); }
+.hp-bar::after { content: ''; position: absolute; inset: 0; background: repeating-linear-gradient(90deg, transparent 0 9.1%, rgba(11,13,30,.9) 9.1% 10%); }
+#hp-floor { position: absolute; top: 0; bottom: 0; width: 3px; margin-left: -1px; background: var(--paper); z-index: 1; }
+#hp-num { font-family: var(--font-display); font-size: 22px; min-width: 2.4ch; }
+#hp-hit { position: absolute; left: 100%; margin-left: 4px; font-family: var(--font-display); font-size: 16px; color: var(--danger); }
+.hp.hit { animation: shake .25s linear; }
+.hp.low #hp-num, .hp.low .hp-label { color: var(--danger); }
+.hp.low .hp-bar { border-color: var(--danger); animation: beat .9s ease-in-out infinite; }
+#hp-warn { font-weight: 700; font-size: 13px; letter-spacing: .12em; text-transform: uppercase; color: var(--danger); }
+@keyframes shake { 20% { transform: translateX(-6px); } 50% { transform: translateX(5px); } 80% { transform: translateX(-3px); } }
+@keyframes beat { 50% { box-shadow: 0 0 12px 3px var(--danger); } }
+.wave-line { font-weight: 700; font-size: 13px; letter-spacing: .1em; text-transform: uppercase; display: flex; align-items: center; gap: 7px; white-space: nowrap; }
+.wave-line b { font-family: var(--font-display); font-weight: 400; font-size: 17px; color: var(--hazard); letter-spacing: 0; }
+.wave-line .sep { width: 2px; height: 14px; background: var(--paper); opacity: .5; }
+#od-wrap { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 13px; letter-spacing: .14em; text-transform: uppercase; color: var(--hazard); }
+.od-bar { width: 100px; height: 8px; background: rgba(11,13,30,.6); border: 2px solid var(--hazard); }
+#od-fill { height: 100%; background: var(--hazard); }
+#mates { display: flex; flex-direction: column; gap: 4px; }
+.mate { display: flex; align-items: center; gap: 7px; font-weight: 700; font-size: 13px; background: rgba(11,13,30,.55); padding: 2px 8px; border-left: 3px solid var(--you); }
+.mate span { max-width: 9em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mate i { width: 60px; height: 7px; background: rgba(243,234,215,.2); }
+.mate u { display: block; height: 100%; background: var(--you); transition: width .15s; }
+.mate em { font-style: normal; min-width: 2.2em; white-space: nowrap; }
+.mate.low u { background: var(--hazard); }
+.mate.down { border-color: var(--danger); } .mate.down em { color: var(--danger); }
+
+.hud-tr { position: absolute; right: max(16px, env(safe-area-inset-right)); top: 12px; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.score { font-family: var(--font-display); font-size: clamp(22px, 4.2vmin, 34px); line-height: 1; }
+.combo-line { display: flex; align-items: center; gap: 8px; }
+#combo { font-family: var(--font-display); font-size: 16px; color: var(--hazard); }
+.combo-bar { width: 70px; height: 5px; background: rgba(11,13,30,.6); }
+#combo-fill { height: 100%; width: 0; background: var(--hazard); }
+#radar { width: clamp(84px, 19vmin, 140px); height: clamp(84px, 19vmin, 140px); border-radius: 50%; border: 2px solid rgba(243,234,215,.75); background: rgba(11,13,30,.55); margin-top: 4px; }
+#btn-pause { pointer-events: auto; margin-top: 6px; width: 44px; height: 38px; font-family: var(--font-display); font-size: 14px; background: rgba(11,13,30,.6); border: 2px solid var(--paper); color: var(--paper); }
+
+#objective { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); width: min(34vw, 340px); display: flex; flex-direction: column; align-items: center; gap: 3px; text-align: center; }
+.obj-row { display: flex; gap: 10px; align-items: baseline; justify-content: center; font-weight: 700; font-size: 14px; letter-spacing: .08em; text-transform: uppercase; }
+.obj-row b { font-family: var(--font-display); font-weight: 400; color: var(--hazard); white-space: nowrap; }
+.obj-bar { position: relative; width: 100%; height: 7px; background: rgba(11,13,30,.6); border: 1px solid rgba(243,234,215,.6); }
+#obj-fill { height: 100%; width: 0; background: var(--hazard); }
+
+#boss { position: absolute; left: 50%; top: 82px; transform: translateX(-50%); width: min(40vw, 440px); text-align: center; }
+.boss-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+#boss-name { font-family: var(--font-display); font-size: 14px; color: var(--danger); white-space: nowrap; }
+#boss-mode { font-weight: 700; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; }
+.boss-bar { position: relative; height: 12px; border: 2px solid var(--paper); background: rgba(11,13,30,.6); margin-top: 3px; overflow: hidden; }
+#boss-fill { height: 100%; width: 100%; background: var(--danger); }
+#boss.stagger #boss-fill { background: repeating-linear-gradient(-45deg, var(--hazard) 0 8px, var(--rust) 8px 16px); }
+#boss.down .boss-bar { animation: beat .5s infinite; }
+#boss-t1, #boss-t2 { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--paper); }
+
+#dread { position: absolute; inset: 0; --s: .6; --beat: 1s; --tx: 0px; --ty: 0px; }
+#dread-edge, #dread-glow { position: absolute; inset: 0; animation: dreadbeat var(--beat) ease-in infinite; }
+#dread-edge { background: radial-gradient(70vmin 70vmin at var(--px, 50%) var(--py, 100%), rgba(255,30,20,.9), rgba(200,10,10,.35) 55%, transparent 100%); }
+#dread-glow { background: radial-gradient(ellipse at center, transparent 52%, rgba(90,0,0,.6)); }
+@keyframes dreadbeat { 0% { opacity: var(--s); } 100% { opacity: calc(var(--s) * .3); } }
+#dread-tag { position: absolute; left: 50%; top: 50%; transform: translate(calc(-50% + var(--tx)), calc(-50% + var(--ty))); display: flex; flex-direction: column; align-items: center; line-height: 1.1; color: var(--paper); }
+#dread-tag b { font-family: var(--font-display); font-weight: 400; font-size: 11px; color: var(--danger); white-space: nowrap; }
+#dread-tag em { font-style: normal; font-weight: 700; font-size: 15px; }
+#dread-arrow { display: block; width: 26px; height: 22px; margin-bottom: 3px; background: var(--danger); clip-path: polygon(50% 0, 100% 100%, 50% 74%, 0 100%); transform: rotate(var(--a, 0deg)); }
+#dread.bare #dread-tag b { display: none; }
+#dread-tag em { text-shadow: 0 0 4px rgba(11,13,30,.95), 0 2px 0 rgba(11,13,30,.9); }
+
+#banner { position: absolute; left: 0; right: 0; top: 23%; text-align: center; opacity: 0; padding: 0 16px; }
+#banner.show { animation: bannerpop 2.6s ease-out both; }
+#banner.show2 { animation: bannerpop2 2.6s ease-out both; }
+#banner-main { font-family: var(--font-display); font-size: clamp(24px, 6.4vmin, 56px); line-height: 1; color: var(--hazard); text-shadow: 4px 4px 0 var(--ink); text-wrap: balance; }
+#banner-sub { margin-top: 6px; font-weight: 700; font-size: clamp(13px, 2.4vmin, 19px); letter-spacing: .1em; text-transform: uppercase; }
+@keyframes bannerpop { 0% { opacity: 0; transform: scale(1.25) rotate(-2deg); } 9% { opacity: 1; transform: scale(1) rotate(-2deg); } 78% { opacity: 1; transform: scale(1) rotate(-2deg); } 100% { opacity: 0; transform: scale(.97) rotate(-2deg); } }
+@keyframes bannerpop2 { 0% { opacity: 0; transform: scale(1.25) rotate(-2deg); } 9% { opacity: 1; transform: scale(1) rotate(-2deg); } 78% { opacity: 1; transform: scale(1) rotate(-2deg); } 100% { opacity: 0; transform: scale(.97) rotate(-2deg); } }
+
+#xhair { position: absolute; left: 50%; top: 50%; width: 0; height: 0; --gap: 7px; transition: opacity .08s; }
+.xh { --xc: var(--paper); --xs: 1; }
+.xh i { position: absolute; background: var(--xc); box-shadow: 0 0 0 1px rgba(11,13,30,.75); }
+.xh i:nth-child(1), .xh i:nth-child(2) { left: calc(-1px * var(--xs)); width: calc(2px * var(--xs)); height: calc(8px * var(--xs)); }
+.xh i:nth-child(3), .xh i:nth-child(4) { top: calc(-1px * var(--xs)); width: calc(8px * var(--xs)); height: calc(2px * var(--xs)); }
+.xh i:nth-child(1) { bottom: var(--gap); }
+.xh i:nth-child(2) { top: var(--gap); }
+.xh i:nth-child(3) { right: var(--gap); }
+.xh i:nth-child(4) { left: var(--gap); }
+.xh u { position: absolute; left: calc(-1px * var(--xs)); top: calc(-1px * var(--xs)); width: calc(2px * var(--xs)); height: calc(2px * var(--xs)); background: var(--xc); box-shadow: 0 0 0 1px rgba(11,13,30,.75); }
+.xh.xh-dot i, .xh.xh-circle i { display: none; }
+.xh.xh-dot u { left: calc(-3px * var(--xs)); top: calc(-3px * var(--xs)); width: calc(6px * var(--xs)); height: calc(6px * var(--xs)); border-radius: 50%; }
+.xh.xh-circle::before { content: ''; position: absolute; box-sizing: border-box; left: calc(-1 * var(--gap) - 4px); top: calc(-1 * var(--gap) - 4px); width: calc(2 * var(--gap) + 8px); height: calc(2 * var(--gap) + 8px); border: calc(2px * var(--xs)) solid var(--xc); border-radius: 50%; filter: drop-shadow(0 0 1px var(--ink)); }
+#xhair.hot i, #xhair.hot u { background: var(--danger); }
+#xhair.hot.xh-circle::before { border-color: var(--danger); border-width: calc(1.5px * var(--xs)); }
+/* on target the colour says it and the shape gets out of the way: thin short bars, no centre dot, a clear middle (hud.js
+   holds the gap at 10 px or more). A far opponent is about 13 px wide and 30 tall and stays visible inside it */
+#xhair.hot i { box-shadow: 0 0 0 .5px rgba(11,13,30,.6); }
+#xhair.hot i:nth-child(1), #xhair.hot i:nth-child(2) { left: calc(-1px * var(--xs)); width: calc(2px * var(--xs)); height: calc(6px * var(--xs)); }
+#xhair.hot i:nth-child(3), #xhair.hot i:nth-child(4) { top: calc(-1px * var(--xs)); width: calc(6px * var(--xs)); height: calc(2px * var(--xs)); }
+#xhair.hot.xh-cross u, #xhair.hot.xh-circle u { display: none; }
+#xhair.hot.xh-dot u { box-sizing: border-box; left: -10px; top: -10px; width: 20px; height: 20px; background: none; border: max(1px, 1.5px * var(--xs)) solid var(--danger); box-shadow: 0 0 0 1px rgba(11,13,30,.6); }
+/* aimed and off the ground: ticks only, whatever the chosen shape; nothing at the aim point */
+#xhair.loose i { display: block; }
+#xhair.loose u, #xhair.loose.xh-circle::before { display: none; }
+#hitmark { position: absolute; left: 50%; top: 50%; width: 0; height: 0; opacity: 0; --c: #fff; --in: 6px; --len: 9px; }
+#hitmark i { position: absolute; left: -1.5px; top: -1.5px; width: 3px; height: var(--len); background: var(--c); box-shadow: 0 0 0 1px rgba(11,13,30,.8); transform-origin: 1.5px 1.5px; }
+#hitmark i:nth-child(1) { transform: rotate(45deg) translateY(var(--in)); }
+#hitmark i:nth-child(2) { transform: rotate(135deg) translateY(var(--in)); }
+#hitmark i:nth-child(3) { transform: rotate(225deg) translateY(var(--in)); }
+#hitmark i:nth-child(4) { transform: rotate(315deg) translateY(var(--in)); }
+#hitmark.on { opacity: 1; }
+#hitmark.armored { --c: #8d93a8; --len: 7px; }
+#hitmark.crit { --c: var(--hazard); --len: 13px; }
+#hitmark.kill { --c: var(--danger); --len: 17px; --in: 10px; }
+#hitmark u { display: none; position: absolute; left: -1px; top: -1px; width: 2px; height: 4px; background: #b4b9cc; box-shadow: 0 0 0 1px rgba(11,13,30,.8); transform-origin: 1px 1px; }
+#hitmark u:nth-of-type(1) { transform: rotate(45deg) translateY(2px); }
+#hitmark u:nth-of-type(2) { transform: rotate(135deg) translateY(2px); }
+#hitmark u:nth-of-type(3) { transform: rotate(225deg) translateY(2px); }
+#hitmark u:nth-of-type(4) { transform: rotate(315deg) translateY(2px); }
+#hitmark.crit.armored:not(.kill) u { display: block; }
+#hitmark.on.p1 { animation: hmpop .1s ease-out; }
+#hitmark.on.p2 { animation: hmpop2 .1s ease-out; }
+@keyframes hmpop { from { transform: scale(1.45); } }
+@keyframes hmpop2 { from { transform: scale(1.45); } }
+
+#dmg-dirs { position: absolute; left: 50%; top: 50%; width: 0; height: 0; }
+.dd { position: absolute; left: -80px; top: -140px; width: 160px; height: 40px; transform-origin: 80px 140px; border-top: 8px solid var(--danger); border-radius: 50%; opacity: 0; }
+
+#speedo { position: absolute; left: max(18px, env(safe-area-inset-left)); bottom: 266px; display: flex; align-items: baseline; gap: 4px; line-height: 1; opacity: .9; }
+#speed-num { font-family: var(--font-display); font-weight: 400; font-size: 16px; }
+#speedo span { font-size: 10px; font-weight: 700; letter-spacing: .14em; opacity: .7; }
+#speedo.fast #speed-num { color: var(--hazard); }
+#speedo.max #speed-num { color: var(--danger); }
+
+#tech { position: absolute; left: 50%; top: 50%; width: min(210px, 42vmin); height: min(210px, 42vmin); transform: translate(-50%, -50%); }
+#tech svg { width: 100%; height: 100%; overflow: visible; transform: rotate(0deg); }
+#tech circle { fill: none; transform: rotate(-90deg); }
+#tech .t-track { stroke: rgba(11,13,30,.7); stroke-width: 15; }
+#tech .t-sweet { stroke: var(--hazard); stroke-width: 15; }
+#tech .t-fill { stroke: var(--paper); stroke-width: 6; }
+#tech-hand { fill: var(--paper); stroke: var(--ink); stroke-width: 2; }
+#tech.in .t-fill { stroke: var(--you); stroke-width: 10; }
+#tech.in #tech-hand { fill: var(--you); }
+#tech.res #tech-hand, #tech.res .t-fill { display: none; }
+#tech.res svg { animation: flash .45s ease-out both; }
+#tech.res.perfect circle { stroke: var(--hazard); }
+#tech.res.good circle { stroke: var(--you); }
+#tech.res.miss circle { stroke: var(--danger); }
+@keyframes flash { 0% { transform: scale(1); opacity: 1; } 100% { transform: scale(1.28); opacity: 0; } }
+/* the timing words sit to the left of the ring: the right of the view belongs to the gun */
+#tech-label { position: absolute; right: calc(50% + min(112px, 23vmin)); top: calc(50% - 14px); white-space: nowrap; font-family: var(--font-display); font-size: 18px; text-transform: uppercase; text-shadow: 3px 3px 0 var(--ink); }
+#tech-label.res { font-size: clamp(28px, 5vmin, 44px); animation: pop .25s ease-out; transform-origin: right center; }
+#tech-label.perfect { color: var(--hazard); } #tech-label.good { color: var(--you); } #tech-label.miss { color: var(--danger); }
+
+/* kick and mantle boost: under the crosshair, clear of it however wide it opens */
+#cue { position: absolute; left: 50%; top: calc(50% + max(42px, var(--gap, 7px) + 18px)); width: 84px; margin-left: -42px; --gap: 7px; }
+.cue-bar { position: relative; height: 8px; background: rgba(11,13,30,.65); border: 1px solid rgba(243,234,215,.6); }
+#cue-sweet { position: absolute; top: 0; bottom: 0; background: var(--hazard); }
+#cue-hand { position: absolute; top: -4px; bottom: -4px; width: 3px; margin-left: -1.5px; background: var(--paper); box-shadow: 0 0 0 1px var(--ink); }
+#cue.in #cue-sweet { background: var(--you); box-shadow: 0 0 6px var(--you); }
+#cue b { display: block; margin-top: 4px; text-align: center; white-space: nowrap; font: 700 11px/1.2 var(--font-body); letter-spacing: .14em; text-transform: uppercase; }
+#cue.res .cue-bar { visibility: hidden; }
+#cue.res b { font: 400 16px/1 var(--font-display); letter-spacing: 0; animation: cuepop .25s ease-out; }
+#cue.res.perfect b { color: var(--hazard); } #cue.res.good b { color: var(--you); }
+@keyframes cuepop { from { transform: scale(1.4); } }
+#hud.cueing #reload-cue { top: calc(50% + max(86px, var(--gap, 7px) + 60px)); }
+#hud.gripping #reload-cue { top: calc(50% + max(92px, var(--gap, 7px) + 60px)); }
+
+#reload-cue { position: absolute; left: 50%; top: calc(50% + 66px); transform: translateX(-50%); white-space: nowrap; font-weight: 700; font-size: 15px; letter-spacing: .12em; text-transform: uppercase; color: var(--hazard); animation: blink .9s steps(2, start) infinite; }
+@keyframes blink { to { opacity: .35; } }
+
+#marker { position: absolute; left: 0; top: 0; width: 0; height: 0; --a: 0deg; }
+.mk-diamond { position: absolute; left: -9px; top: -9px; width: 18px; height: 18px; border: 3px solid var(--hazard); background: rgba(11,13,30,.45); box-shadow: 0 0 0 2px var(--ink); transform: rotate(45deg); }
+.mk-arrow { display: none; position: absolute; left: 0; top: -9px; border: 9px solid transparent; border-left: 13px solid var(--hazard); transform-origin: 0 9px; transform: rotate(var(--a)) translateX(14px); }
+#marker.off .mk-arrow { display: block; }
+.mk-text { position: absolute; left: -70px; width: 140px; top: 16px; display: flex; flex-direction: column; align-items: center; line-height: 1.1; }
+.mk-text b { font-weight: 700; font-size: 11px; letter-spacing: .1em; text-transform: uppercase; }
+.mk-text em { font-style: normal; font-family: var(--font-display); font-size: 13px; color: var(--hazard); }
+#gmark { position: absolute; left: 0; top: 0; width: 0; height: 0; }
+/* a hanging anchor: four thin corner brackets round it, nothing in the middle */
+#gmark i { position: absolute; width: 8px; height: 8px; border: 0 solid var(--you); }
+#gmark i:nth-child(1) { left: -15px; top: -15px; border-top-width: 2px; border-left-width: 2px; }
+#gmark i:nth-child(2) { left: 7px; top: -15px; border-top-width: 2px; border-right-width: 2px; }
+#gmark i:nth-child(3) { left: -15px; top: 7px; border-bottom-width: 2px; border-left-width: 2px; }
+#gmark i:nth-child(4) { left: 7px; top: 7px; border-bottom-width: 2px; border-right-width: 2px; }
+#gmark.spent i { border-color: #8d93a8; opacity: .6; }
+/* something else in grapple reach: a tick 27 px and more from the aim point (a diamond: a surface; an amber wedge: a robot) */
+#gtick { position: absolute; left: calc(50% - 27px); top: calc(50% - 27px); width: 8px; height: 8px; }
+#gtick::before { content: ''; position: absolute; left: 1px; top: 1px; width: 6px; height: 6px; background: var(--you); transform: rotate(45deg); }
+#gtick.world { opacity: .5; }
+#gtick.bot { opacity: .75; }
+#gtick.bot::before { left: 0; top: 0; width: 8px; height: 8px; background: var(--hazard); transform: none; clip-path: polygon(0 0, 100% 50%, 0 100%, 30% 50%); }
+#gtick.spent::before { background: #8d93a8; }
+
+/* the kill pop: up and right of the crosshair */
+#killpops { position: absolute; left: calc(50% + 30px); top: calc(50% - 36px); width: 0; height: 0; }
+#killpops b { position: absolute; left: 0; top: 0; display: flex; align-items: baseline; gap: 6px; white-space: nowrap; font: 400 16px/1.1 var(--font-display); color: var(--paper); text-shadow: 2px 2px 0 var(--ink); }
+#killpops b[hidden], #killpops em[hidden] { display: none; }
+#killpops em { font: 700 11px var(--font-body); font-style: normal; letter-spacing: .12em; text-transform: uppercase; color: var(--hazard); }
+#killpops b.a { animation: killrise .8s ease-out forwards; }
+#killpops b.b { animation: killrise2 .8s ease-out forwards; }
+@keyframes killrise { 0% { transform: translateY(6px) scale(1.3); } 15% { transform: none; } 60% { opacity: 1; } 100% { transform: translateY(-16px); opacity: 0; } }
+@keyframes killrise2 { 0% { transform: translateY(6px) scale(1.3); } 15% { transform: none; } 60% { opacity: 1; } 100% { transform: translateY(-16px); opacity: 0; } }
+
+/* wall grip: 6 px on a 2 px ink edge, in screen pixels, never nearer the aim point than 70 px */
+#grip { position: absolute; left: 50%; top: 50%; width: 0; height: 0; }
+#grip[hidden] { display: none; }
+#grip svg { position: absolute; left: -90px; top: -90px; width: 180px; height: 180px; overflow: visible; }
+#grip path { fill: none; stroke-linecap: butt; }
+#grip .gr-out { stroke: var(--ink); stroke-width: 10; }
+#grip .gr-track { stroke: rgba(243,234,215,.22); stroke-width: 6; }
+#grip .gr-fill { stroke: var(--paper); stroke-width: 6; }
+#grip.low .gr-fill { stroke: var(--hazard); }
+#grip.low .gr-track { stroke: rgba(255,194,26,.3); }
+#grip-word { position: absolute; left: -148px; width: 100px; top: 70px; text-align: right; white-space: nowrap; font: 700 14px/1.2 var(--font-body); letter-spacing: .12em; text-transform: uppercase; color: var(--hazard); text-shadow: 1px 1px 0 var(--ink), -1px -1px 0 var(--ink); }
+#grip.p1 svg { animation: grippulse .35s ease-out; }
+#grip.p2 svg { animation: grippulse2 .35s ease-out; }
+@keyframes grippulse { 40% { transform: scale(1.18); } }
+@keyframes grippulse2 { 40% { transform: scale(1.18); } }
+
+/* The gun fills the lower right of the view, so the meters live in the lower left. */
+#weapons { position: absolute; left: max(16px, env(safe-area-inset-left)); bottom: 14px; display: flex; gap: 6px; }
+.wslot { pointer-events: auto; position: relative; width: clamp(56px, calc((50vw - 18vh - 44px) / 5), 86px); height: 58px; padding: 3px 7px; text-align: left; background: rgba(11,13,30,.66); border: 2px solid rgba(243,234,215,.45); color: var(--paper); display: flex; flex-direction: column; justify-content: space-between; }
+.wslot .k { font-family: var(--font-display); font-size: 10px; opacity: .7; line-height: 1.2; }
+.wslot .mk { position: absolute; right: 5px; top: 3px; font-weight: 700; font-size: 10px; color: var(--hazard); white-space: nowrap; }
+.wslot .n { font-weight: 700; font-size: 12px; letter-spacing: .04em; text-transform: uppercase; white-space: nowrap; line-height: 1; }
+.wslot .a { line-height: 1; white-space: nowrap; }
+.wslot .a b { font-family: var(--font-display); font-weight: 400; font-size: 15px; }
+.wslot .a small { font-size: 11px; font-weight: 700; opacity: .75; margin-left: 1px; }
+.wslot.active { border-color: var(--you); background: rgba(57,230,255,.2); box-shadow: 0 -4px 0 var(--you) inset; }
+.wslot.locked { opacity: .45; }
+.wslot.locked .a b { font-size: 10px; }
+.wslot.empty .a b { color: var(--danger); }
+body:not(.touch) #weapons { transition: opacity .12s; }
+body:not(.touch) #weapons.idle { opacity: 0; transition: opacity .5s; }
+.wslot.upgraded { animation: upg .4s ease-in-out 4; border-color: var(--hazard); }
+@keyframes upg { 50% { transform: translateY(-8px); box-shadow: 0 0 16px 4px var(--hazard); } }
+#hint { position: absolute; left: max(16px, env(safe-area-inset-left)); top: 130px; width: min(70vw, 300px); font-weight: 700; letter-spacing: .08em; text-transform: uppercase; font-size: 13px; color: var(--hazard); text-wrap: balance; }
+
+#ammo { position: absolute; left: max(16px, env(safe-area-inset-left)); bottom: 80px; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
+#ammo-prompt { font-weight: 700; font-size: 14px; letter-spacing: .12em; text-transform: uppercase; color: var(--hazard); min-height: 1.3em; white-space: nowrap; }
+.ammo-main { display: flex; flex-direction: row-reverse; align-items: center; gap: 10px; }
+.ammo-info { display: flex; flex-direction: column; align-items: flex-start; line-height: 1.05; }
+#ammo-gun { font-weight: 700; font-size: 13px; letter-spacing: .12em; text-transform: uppercase; opacity: .85; }
+.ammo-res b { font-family: var(--font-display); font-weight: 400; font-size: 24px; }
+.ammo-res i { font-style: normal; font-weight: 700; font-size: 11px; letter-spacing: .1em; text-transform: uppercase; margin-left: 4px; opacity: .8; }
+.ammo-ring { position: relative; width: 82px; height: 82px; }
+.ammo-ring svg { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); }
+.ammo-ring circle { fill: none; stroke-width: 7; }
+.a-track { stroke: rgba(11,13,30,.7); }
+.ammo-ring circle.a-track { fill: rgba(11,13,30,.55); }
+.a-mag { stroke: var(--paper); } .a-rel { stroke: var(--you); }
+#ammo-mag { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-family: var(--font-display); font-weight: 400; font-size: 34px; }
+#ammo.low #ammo-mag, #ammo.low #ammo-prompt { color: var(--danger); }
+#ammo.low .a-mag { stroke: var(--danger); }
+#ammo.reloading .a-mag { opacity: .15; }
+#ammo.reloading #ammo-mag { opacity: .45; }
+
+#ability { position: absolute; left: max(16px, env(safe-area-inset-left)); bottom: 196px; display: flex; align-items: center; gap: 8px; }
+.ab-ring { width: 58px; height: 58px; }
+.ab-ring svg { width: 100%; height: 100%; }
+.ab-ring circle { fill: none; stroke-width: 5; transform: rotate(-90deg); }
+.ab-ring .ab-track { stroke: rgba(11,13,30,.7); fill: rgba(11,13,30,.55); }
+.ab-cd { stroke: #8d93a8; }
+.ab-hook { fill: none; stroke: #8d93a8; stroke-width: 3; }
+#ability.ready .ab-cd, #ability.ready .ab-hook { stroke: var(--you); }
+.ab-text { display: flex; flex-direction: column; line-height: 1.15; }
+.ab-name { font-weight: 700; font-size: 12px; letter-spacing: .12em; text-transform: uppercase; }
+#ab-pips { font-size: 17px; color: var(--you); letter-spacing: 3px; font-weight: 700; }
+
+/* ---------- Touch controls ---------- */
+#touch { position: absolute; inset: 0; pointer-events: none; }
+#stick { position: absolute; left: 34px; bottom: 34px; width: 124px; height: 124px; border-radius: 50%; border: 3px solid rgba(243,234,215,.5); background: rgba(11,13,30,.3); }
+#stick-nub { position: absolute; left: 50%; top: 50%; width: 54px; height: 54px; margin: -27px 0 0 -27px; border-radius: 50%; background: rgba(57,230,255,.75); }
+#touch button { position: absolute; pointer-events: auto; border-radius: 50%; padding: 0; font-family: var(--font-display); font-size: 12px; color: var(--ink); border: 3px solid var(--ink); touch-action: none; }
+#btn-fire { right: 18px; bottom: 96px; width: 92px; height: 92px; background: var(--danger); opacity: .88; }
+#touch #btn-fire { font-size: 17px; }
+#btn-jump { right: 118px; bottom: 26px; width: 76px; height: 76px; background: var(--you); opacity: .84; }
+#btn-slide { right: 20px; bottom: 20px; width: 66px; height: 66px; background: var(--hazard); opacity: .84; }
+#btn-grapple { right: 128px; bottom: 122px; width: 66px; height: 66px; background: var(--paper); opacity: .84; }
+#btn-ads { right: 20px; bottom: 208px; width: 62px; height: 62px; background: rgba(243,234,215,.8); }
+#btn-reload { right: 104px; bottom: 206px; width: 60px; height: 60px; background: rgba(243,234,215,.8); }
+#btn-melee { right: 190px; bottom: 206px; width: 60px; height: 60px; background: var(--rust); }
+#touch #btn-grapple::after { content: attr(data-pips); display: block; font: 700 11px/1 var(--font-body); letter-spacing: 2px; margin-top: 2px; }
+#touch button.down { transform: scale(.9); opacity: 1; filter: brightness(1.25); }
+#touch #btn-ads.on { background: var(--you); opacity: 1; }
+#touch #btn-grapple.spent { background: #6a7088; opacity: .6; }
+#touch #btn-reload.want { background: var(--hazard); animation: blink .9s steps(2, start) infinite; }
+
+/* ---------- Screens ---------- */
+.screen { position: absolute; inset: 0; display: flex; align-items: stretch; background: linear-gradient(100deg, rgba(11,13,30,.94) 0, rgba(11,13,30,.82) 38%, rgba(11,13,30,.15) 78%, rgba(11,13,30,0) 100%); overflow-y: auto; -webkit-overflow-scrolling: touch; touch-action: pan-y; }
+.sign { width: min(100%, 620px); padding: clamp(18px, 5vmin, 54px) clamp(18px, 5vw, 56px); display: flex; flex-direction: column; gap: clamp(10px, 2.4vmin, 20px); margin: auto 0; }
+.sign-small { width: min(100%, 520px); }
+.logo { margin: 0 0 4px; font-family: var(--font-display); font-weight: 400; font-size: clamp(46px, 13vmin, 118px); line-height: .84; transform: rotate(-4deg); transform-origin: left center; display: flex; flex-direction: column; }
+.logo span:first-child { color: var(--hazard); text-shadow: 5px 5px 0 var(--ink), 9px 9px 0 var(--danger); }
+.logo span:last-child { color: var(--paper); text-shadow: 5px 5px 0 var(--ink), 9px 9px 0 var(--you); margin-left: .38em; }
+.stripe { height: 14px; width: min(100%, 420px); background: repeating-linear-gradient(-45deg, var(--hazard) 0 14px, var(--ink) 14px 28px); border: 2px solid var(--ink); transform: rotate(-4deg); transform-origin: left center; }
+.sign-small .stripe, .sign-small .head { transform: none; }
+.head { margin: 0; font-family: var(--font-display); font-weight: 400; font-size: clamp(34px, 8vmin, 64px); line-height: .95; color: var(--hazard); text-shadow: 4px 4px 0 var(--ink); }
+.head-hot { color: var(--danger); }
+.tagline { margin: 0; max-width: 34em; font-size: clamp(16px, 2.6vmin, 20px); text-wrap: balance; }
+
+.diffs, .row { display: flex; flex-wrap: wrap; gap: 12px; }
+.slab { text-align: left; padding: 10px 16px 11px; min-width: 132px; background: var(--panel); border: 3px solid var(--paper); box-shadow: 5px 5px 0 rgba(0,0,0,.6); display: flex; flex-direction: column; gap: 2px; transition: transform .08s, box-shadow .08s; }
+.slab b { font-family: var(--font-display); font-weight: 400; font-size: clamp(17px, 3vmin, 22px); }
+.slab small { font-size: 13px; opacity: .85; }
+.slab:hover { transform: translate(-2px, -2px); box-shadow: 7px 7px 0 rgba(0,0,0,.6); }
+.slab:active { transform: translate(3px, 3px); box-shadow: 2px 2px 0 rgba(0,0,0,.6); }
+.slab-main { background: var(--hazard); color: var(--ink); border-color: var(--ink); }
+.slab-hot { background: var(--danger); color: var(--ink); border-color: var(--ink); }
+.best { margin: 0; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; font-size: 14px; color: var(--you); min-height: 1.35em; }
+
+#ab-key { font: 400 13px/1.6 var(--font-display); }        /* in the body font a small Q reads as a zero */
+kbd { display: inline-block; min-width: 1.6em; padding: 0 5px; margin-right: 2px; text-align: center; font: 700 12px/1.6 var(--font-body); color: var(--ink); background: var(--paper); border-bottom: 2px solid rgba(11,13,30,.55); }
+.link-btn { align-self: flex-start; background: none; border: 0; border-bottom: 2px solid var(--you); padding: 2px 0; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; font-size: 14px; color: var(--you); }
+
+
+.stats { margin: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 22px; }
+.stats div { border-left: 4px solid var(--hazard); padding-left: 10px; }
+.stats dt { font-size: 12px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; opacity: .8; }
+.stats dd { margin: 0; font-family: var(--font-display); font-size: clamp(22px, 5vmin, 34px); line-height: 1.05; }
+
+#fatal { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 24px; text-align: center; background: var(--ink); font-size: 18px; }
+
+/* title logo: three stacked signs */
+.sign .logo { font-size: clamp(34px, min(10.5vmin, 8.2vw), 76px); line-height: .92; }
+.logo span.l1 { color: var(--hazard); text-shadow: 4px 4px 0 var(--ink), 7px 7px 0 var(--danger); font-size: .72em; margin: 0; }
+.logo span.l2 { color: var(--paper); text-shadow: 4px 4px 0 var(--ink), 7px 7px 0 var(--you); margin: 0; font-size: 1em; }
+.logo span.l3 { color: var(--danger); text-shadow: 4px 4px 0 var(--ink), 7px 7px 0 var(--hazard); margin: 0 0 0 .5em; font-size: 1.12em; }
+.teaser { margin: 0; padding: 10px 0 0; list-style: none; border-top: 2px solid rgba(243,234,215,.3); display: flex; flex-direction: column; gap: 3px; font-size: 14px; }
+.teaser b { color: var(--hazard); }
+.wordmark { margin: 0; font-family: var(--font-display); font-size: 13px; color: var(--paper); }
+.sign-wide { width: min(100%, 760px); }
+#screen-how, #screen-pause { background-color: rgba(11,13,30,.6); }
+.tabs { display: flex; flex-wrap: wrap; gap: 8px; }
+.tab { padding: 6px 12px; background: var(--panel); border: 2px solid rgba(243,234,215,.5); font-weight: 700; }
+.tab[aria-selected="true"] { background: var(--you); color: var(--ink); border-color: var(--ink); }
+.how { margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 8px 22px; }
+.how dt { font-weight: 700; font-size: 12px; letter-spacing: .14em; text-transform: uppercase; color: var(--hazard); }
+.how dd { margin: 0; font-size: 15px; }
+.how-run { border-top: 2px solid rgba(243,234,215,.3); padding-top: 10px; }
+
+/* ---------- touch and small screens ---------- */
+body.touch #ab-key { display: none; }
+body.touch .wslot .k { visibility: hidden; }
+
+/* a narrow or short window without touch */
+@media (max-width: 600px) and (orientation: portrait) {
+  .hud-tl { left: 10px; top: 10px; gap: 3px; }
+  .hp-label { display: none; }
+  .hp-bar { width: 130px; }
+  .hud-tr { right: 10px; top: 8px; }
+  #radar { width: 84px; height: 84px; }
+  #objective { left: 10px; top: 92px; transform: none; width: 250px; }
+  #boss { left: 10px; top: 134px; transform: none; width: 250px; }
+  #boss-mode { font-size: 9px; }
+  #banner { top: 40%; }
+  #hint { top: 190px; }
+  #weapons { left: 8px; right: 8px; bottom: 8px; gap: 4px; }
+  .wslot { flex: 1; width: auto; min-width: 0; height: 52px; padding: 3px 5px; }
+  .wslot .n { font-size: 10px; }
+  #ability { left: 8px; bottom: 190px; }
+  #speedo { left: 10px; bottom: 244px; }
+  .ab-ring { width: 46px; height: 46px; }
+  .ab-text { display: none; }
+  #ammo { left: 8px; bottom: 124px; }
+}
+@media (max-height: 500px) {
+  .hud-tl { top: 8px; gap: 3px; }
+  .hud-tr { top: 8px; gap: 2px; }
+  .score { font-size: 22px; }
+  #radar { width: 80px; height: 80px; }
+  #btn-pause { position: absolute; right: 90px; bottom: 0; margin: 0; }
+  #objective { top: 6px; width: 260px; gap: 2px; }
+  #boss { top: 46px; width: 266px; }
+  #boss-mode { font-size: 9px; }
+  #banner-main { font-size: 30px; }
+  .wslot { height: 44px; padding: 2px 5px; width: clamp(40px, calc((50vw - 18vh - 40px) / 5), 62px); }
+  .wslot .n { display: none; }
+  #weapons { bottom: 8px; gap: 3px; }
+  #hint { top: 84px; width: 240px; font-size: 12px; }
+  #speedo { bottom: 176px; }
+  #tech-label.res { font-size: 28px; }
+  #reload-cue { top: calc(50% + 50px); font-size: 13px; }
+  #ability { bottom: 122px; }
+  .ab-ring { width: 44px; height: 44px; }
+  .ab-text { display: none; }
+  #ammo { bottom: 56px; }
+  .ammo-ring { width: 62px; height: 62px; }
+  #ammo-mag { font-size: 26px; }
+  .sign { gap: 8px; padding-top: 14px; padding-bottom: 14px; }
+  .sign .logo { font-size: 38px; }
+  .teaser, .stripe { display: none; }
+  .stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #banner.show, #banner.show2 { animation: none; opacity: 1; }
+  #vignette.low, #dread-edge, #dread-glow, .hp.hit, .hp.hit2, .wslot.upgraded { animation: none; }
+  #hitmark.on.p1, #hitmark.on.p2, #grip.p1 svg, #grip.p2 svg, #killpops b.a, #killpops b.b { animation: none; }
+  #vignette.low { opacity: .25; }
+  .slab { transition: none; }
+}
+
+/* how-to is solid enough to read over a paused fight */
+#banner { top: 17%; }
+#screen-how { background: rgba(11,13,30,.93); }
+.sign-wide .stripe { transform: none; }
+@media (max-width: 600px) and (orientation: portrait) {
+  #banner { top: 30%; }
+  .diffs { flex-direction: column; }
+  .slab { min-width: 0; }
+  .diffs .slab { padding: 8px 14px; }
+}
+@media (max-height: 500px) {
+  #banner { top: 29%; }
+}
+/* title: three difficulty buttons on one row, and the whole sign fits a laptop screen */
+@media (min-width: 601px) {
+  .diffs { flex-wrap: nowrap; gap: 10px; }
+  .diffs .slab { flex: 1 1 0; min-width: 0; padding: 8px 12px 9px; }
+  #screen-title .sign { gap: clamp(8px, 1.7vmin, 16px); padding-top: clamp(14px, 3.4vmin, 44px); padding-bottom: 14px; }
+  #screen-title .logo { font-size: clamp(34px, min(9vmin, 8vw), 74px); }
+}
+
+/* ---------- rail scope ---------- */
+#scope { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+#scope svg { width: 100%; height: 100%; overflow: visible; display: block; }
+#scope path, #scope circle { fill: none; vector-effect: non-scaling-stroke; }
+#scope circle[fill] { fill: url(#sc-lens); }
+#scope .sc-mask { fill: #000; }
+#scope .sc-rim { stroke: #000; stroke-width: 6px; }
+#scope .sc-edge { stroke: rgba(150,175,200,.35); stroke-width: 1.5px; }
+#scope .sc-glint { stroke: rgba(200,240,255,.14); stroke-width: 5px; stroke-linecap: round; }
+#scope .sc-halo path { stroke: rgba(225,245,255,.34); stroke-width: 3px; }
+#scope .sc-line path { stroke: #05070c; stroke-width: 1.2px; }
+#scope .sc-post { stroke: #05070c; stroke-width: 4px; }
+.sc-num text { font: 700 4.6px var(--font-body); fill: #05070c; stroke: rgba(225,245,255,.45); stroke-width: .7px; paint-order: stroke; }
+#scope .sc-dot { fill: #ff5a36; stroke: rgba(11,13,30,.8); stroke-width: 1px; }
+/* the charge ring is measured in the drawing's own units, so its dash length matches its radius at any size */
+#scope .sc-charge { vector-effect: none; stroke: var(--you); stroke-width: 1.1px; }
+#scope.full .sc-charge { stroke: var(--hazard); stroke-width: 1.7px; }
+#hud.scoped :is(#weapons, #speedo, #hint, #reload-cue, #banner, #cue) { visibility: hidden; }
+
+/* ---------- touch screens: the view gives up a strip to the thumb controls ---------- */
+#deck { display: none; }
+body.deck #deck { display: block; position: absolute; background: linear-gradient(160deg, #1b1f3f, #0b0d1e 70%); }
+body.deck #game { overflow: visible; }
+body.deck #ability, body.deck #reload-cue, body.deck #speedo, body.deck #hp-warn { display: none; }
+body.deck #od-wrap span { display: none; }
+body.deck .od-bar { height: 7px; }
+body.deck .hp-label, body.deck #mates:empty { display: none; }
+body.deck #ammo .ammo-ring { pointer-events: auto; }
+body.deck .wslot .k { display: none; }
+body.deck .wslot .n { display: block; font-size: 8.5px; letter-spacing: 0; overflow: hidden; }
+body.deck .wslot .mk { display: none; }
+body.deck .wslot.upgraded .mk { display: block; }
+body.deck .wslot { padding: 3px 2px 2px 3px; }
+body.deck .wslot .a b { font-size: 14px; }
+body.deck .wslot .a small { font-size: 9px; }
+body.deck .wslot.locked .a b { font-size: 9px; white-space: normal; }
+body.deck .wslot .mk { right: 3px; top: 1px; font-size: 9px; }
+body.deck #btn-pause { margin: 0; }
+body.deck #radar { width: 72px; height: 72px; }
+body.deck #banner-main { font-size: 28px; }
+body.deck #banner-sub { font-size: 12px; }
+body.deck #tech { width: 36vmin; height: 36vmin; }
+
+/* wide screen: the view keeps the whole width; the buttons float on it, see-through, right of the gun */
+body.deck-land #deck { display: none; }
+body.deck-land .hud-tl { left: max(10px, env(safe-area-inset-left)); top: 8px; gap: 3px; }
+body.deck-land .hp-bar { width: 116px; }
+body.deck-land #mates { position: absolute; left: 182px; top: 0; }
+body.deck-land .mate span { max-width: 6em; }
+body.deck-land .mate i { width: 36px; }
+body.deck-land .hud-tr { right: max(10px, env(safe-area-inset-right)); }
+body.deck-land #btn-pause { position: absolute; right: 82px; bottom: 0; margin: 0; width: 44px; height: 44px; }
+body.deck-land #objective { width: min(220px, 30%); top: 6px; }
+body.deck-land #boss { width: 220px; top: 44px; }
+body.deck-land #weapons { left: max(10px, env(safe-area-inset-left)); top: 76px; bottom: auto; gap: 3px; }
+body.deck-land .wslot { width: 46px; height: 44px; }
+body.deck-land #ammo { left: max(10px, env(safe-area-inset-left)); top: 126px; bottom: auto; }
+body.deck-land .ammo-ring { width: 56px; height: 56px; }
+body.deck-land #ammo-mag { font-size: 24px; }
+body.deck-land #ammo-prompt { position: absolute; left: 0; top: 100%; font-size: 12px; }
+body.deck-land #hint { left: max(10px, env(safe-area-inset-left)); top: 200px; width: 260px; font-size: 12px; }
+body.deck-land #banner { top: max(72px, 18%); }
+body.deck-land #tech-label { top: calc(50% + 6px); right: calc(50% + 19vmin + 4px); }
+body.deck-land #stick { left: max(14px, env(safe-area-inset-left)); bottom: 14px; }
+/* a right-thumb cluster: fire and jump at the edge, the rest around them */
+body.deck-land #touch button { opacity: .6; border-color: rgba(11,13,30,.75); }
+body.deck-land #touch button.down, body.deck-land #touch #btn-ads.on { opacity: .95; }
+body.deck-land #touch #btn-grapple.spent { opacity: .4; }
+body.deck-land #btn-fire { right: calc(14px + env(safe-area-inset-right)); bottom: 94px; width: 86px; height: 86px; }
+body.deck-land #btn-jump { right: calc(16px + env(safe-area-inset-right)); bottom: 12px; width: 74px; height: 74px; }
+body.deck-land #btn-slide { right: calc(100px + env(safe-area-inset-right)); bottom: 12px; width: 60px; height: 60px; }
+body.deck-land #btn-grapple { right: calc(110px + env(safe-area-inset-right)); bottom: 82px; width: 60px; height: 60px; }
+body.deck-land #btn-melee { right: calc(174px + env(safe-area-inset-right)); bottom: 24px; width: 52px; height: 52px; }
+body.deck-land #btn-ads { right: calc(20px + env(safe-area-inset-right)); bottom: 188px; width: 56px; height: 56px; }
+body.deck-land #btn-reload { right: calc(100px + env(safe-area-inset-right)); bottom: 162px; width: 52px; height: 52px; }
+
+/* tall screen: strip along the bottom */
+body.deck-port { --deck: calc(clamp(284px, 37vh, 340px) + env(safe-area-inset-bottom)); }
+body.deck-port #game { height: calc(100% - var(--deck)); }
+body.deck-port #deck { left: 0; right: 0; top: 100%; height: var(--deck); border-top: 3px solid var(--hazard); }
+body.deck-port .screen { bottom: calc(0px - var(--deck)); }
+body.deck-port .hud-tl { left: 10px; top: 10px; gap: 3px; }
+body.deck-port .hp-bar { width: 130px; }
+body.deck-port .hud-tr { right: 10px; top: 8px; gap: 2px; }
+body.deck-port #btn-pause { margin-top: 4px; }
+body.deck-port #objective { left: 10px; top: 92px; transform: none; width: 230px; }
+body.deck-port #boss { left: 10px; top: 128px; transform: none; width: 230px; }
+body.deck-port #banner { top: 146px; left: 0; right: 196px; padding: 0 6px; }
+body.deck-port #banner:is(.show, .show2) ~ #hint { visibility: hidden; }
+body.deck-port #hint { left: 8px; top: 220px; width: 140px; font-size: 12px; }
+body.deck-port #weapons { left: 8px; right: 8px; top: calc(100% + 7px); bottom: auto; gap: 4px; }
+body.deck-port .wslot { flex: 1; width: auto; min-width: 0; height: 44px; }
+/* the big readout sits in the strip, between the aim button and fire */
+body.deck-port #ammo { left: 150px; top: calc(100% + 56px); bottom: auto; }
+body.deck-port .ammo-ring { width: 42px; height: 42px; }
+body.deck-port #ammo-mag { font-size: 18px; }
+body.deck-port #ammo .ammo-main { gap: 6px; }
+body.deck-port #ammo-gun { font-size: 11px; }
+body.deck-port .ammo-res b { font-size: 14px; }
+body.deck-port .ammo-res i { display: none; }
+body.deck-port #ammo-prompt { position: absolute; left: calc(100% + 8px); top: 50%; transform: translateY(-50%); width: 84px; white-space: normal; font-size: 11px; letter-spacing: .06em; }
+body.deck-port #tech-label { top: calc(50% - 44px); right: calc(50% + 19vmin + 2px); font-size: 14px; }
+body.deck-port #tech-label.res { font-size: 19px; }
+body.deck-port #stick { left: 12px; bottom: calc(18px - var(--deck)); }
+body.deck-port #btn-ads { left: 14px; right: auto; bottom: calc(154px - var(--deck)); width: 58px; height: 58px; }
+body.deck-port #btn-reload { left: 82px; right: auto; bottom: calc(154px - var(--deck)); width: 56px; height: 56px; }
+body.deck-port #btn-fire { right: 12px; bottom: calc(90px - var(--deck)); width: 88px; height: 88px; }
+body.deck-port #btn-jump { right: 106px; bottom: calc(16px - var(--deck)); width: 76px; height: 76px; }
+body.deck-port #btn-slide { right: 18px; bottom: calc(14px - var(--deck)); width: 62px; height: 62px; }
+body.deck-port #btn-grapple { right: 112px; bottom: calc(112px - var(--deck)); width: 64px; height: 64px; }
+body.deck-port #btn-melee { right: 188px; bottom: calc(56px - var(--deck)); width: 54px; height: 54px; }
+@media (max-width: 374px) {
+  body.deck-port #stick { left: 8px; width: 108px; height: 108px; }
+  body.deck-port #btn-melee { right: 184px; }
+}
+/* on a phone the gun row is in the strip, not over the glass, so it stays while scoped */
+body.deck #hud.scoped #weapons { visibility: visible; }
+/* small phones: the view is short or narrow, so a few things move out of each other's way */
+@media (max-width: 720px) and (orientation: landscape) {
+  body.deck-land #objective, body.deck-land #boss { width: 170px; }
+  body.deck-land #mates { left: 0; top: auto; position: static; }
+  body.deck-land #weapons { top: 100px; }
+  body.deck-land #ammo { top: 148px; }
+  body.deck-land #hint { left: 162px; top: 148px; width: 140px; font-size: 11px; }
+  body.deck-land #btn-melee { right: calc(164px + env(safe-area-inset-right)); }
+}
+@media (max-height: 390px) {
+  body.deck-land #radar { width: 60px; height: 60px; }
+}
+@media (max-height: 700px) and (orientation: portrait) {
+  body.deck-port #radar { width: 52px; height: 52px; }
+  body.deck-port #btn-pause { height: 30px; }
+  body.deck-port #hint { top: 146px; }
+}
+
+/* ---------- playing together: whatever js/net.js puts in #lobby on the title screen ---------- */
+#lobby { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; max-width: 30em; padding: 8px 12px; background: rgba(11,13,30,.72); border-left: 4px solid var(--you); font-size: 14px; line-height: 1.3; }
+#lobby:empty { display: none; }
+#lobby p, #lobby ul { margin: 0; padding: 0; }
+#lobby ul { list-style: none; display: flex; flex-wrap: wrap; gap: 6px; }
+#lobby li { padding: 1px 9px; border: 2px solid var(--you); font-weight: 700; max-width: 12em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#lobby b, #lobby h3 { margin: 0; font-weight: 700; font-size: 14px; letter-spacing: .08em; text-transform: uppercase; color: var(--you); }
+#lobby small, #lobby .note, #lobby .lobby-note { display: block; font-size: 12px; opacity: .8; }
+#lobby button { padding: 8px 16px; min-height: 44px; font-family: var(--font-display); font-size: 15px; background: var(--you); color: var(--ink); border: 3px solid var(--ink); box-shadow: 4px 4px 0 rgba(0,0,0,.6); }
+#lobby button b { color: inherit; font-family: var(--font-display); font-weight: 400; }
+/* with a lobby to show, the three tips make room on laptops and tall phones */
+@media (max-height: 800px) { #lobby:not(:empty):not([hidden]) ~ .teaser { display: none; } }
+/* phone on its side: the lobby stands to the right of the sign, over the live yard */
+@media (max-height: 500px) and (min-width: 641px) {
+  #screen-title .sign { width: min(61vw, 540px); }
+  #screen-title #lobby { position: absolute; right: max(14px, env(safe-area-inset-right)); bottom: 14px; width: min(34vw, 290px); }
+  body.deck-land #screen-title #lobby { right: 14px; }
+}
+@media (max-height: 500px) and (min-width: 641px) and (max-width: 759px) {
+  #screen-title .sign { padding-left: 20px; padding-right: 12px; }
+  #screen-title .diffs { gap: 7px; }
+  #screen-title .diffs .slab { padding: 6px 6px 7px; }
+  #screen-title .slab b { font-size: 14px; }
+  #screen-title .slab small { font-size: 11px; }
+}
+
+/* ---------- Twin Rivets: two pistols back to back marks the pair in its slot, on the ammo label and on the unlock banner ---------- */
+:root { --pairmark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 14'%3E%3Cpath d='M27 1H44V0H46V1H47V6H35V7.5C35 10 33 10.5 31.5 10L30.5 14H25.5L28 6L27 5ZM21 1H4V0H2V1H1V6H13V7.5C13 10 15 10.5 16.5 10L17.5 14H22.5L20 6L21 5Z'/%3E%3C/svg%3E"); }
+.wslot .pm, .wslot.pair .pm, #ammo.pair #ammo-gun::before, #banner.pair::before { background: var(--hazard); -webkit-mask: var(--pairmark) center / contain no-repeat; mask: var(--pairmark) center / contain no-repeat; }
+.wslot .pm { display: none; position: absolute; left: 17px; top: 5px; width: 28px; height: 8px; }
+.wslot.pair .pm { display: block; }
+.wslot.pair .n { white-space: normal; letter-spacing: 0; line-height: .95; }
+#ammo.pair #ammo-gun { color: var(--hazard); opacity: 1; white-space: nowrap; }
+#ammo.pair #ammo-gun::before { content: ''; display: inline-block; width: 31px; height: 9px; margin-right: 5px; }
+#banner.pair.show, #banner.pair.show2 { animation-duration: 2.5s; }
+#banner.pair #banner-sub { text-shadow: 2px 2px 0 var(--ink); }
+#banner.pair::before { content: ''; display: block; width: clamp(54px, 13vmin, 112px); height: clamp(19px, 4.6vmin, 40px); margin: 0 auto 4px; filter: drop-shadow(3px 3px 0 var(--ink)); }
+body.deck .wslot .pm, body.deck .wslot.pair .pm { left: auto; right: 1px; top: 4px; width: 14px; height: 5px; }
+body.deck-land .wslot.pair .n { font-size: 8px; }
+body.deck .wslot.pair .n { overflow: visible; }
+body.deck #banner.pair::before { width: 48px; height: 17px; margin-bottom: 2px; }
+/* short windows hide the slot names: the mark stands for the pair there */
+@media (max-height: 500px) {
+  body:not(.deck) .wslot .pm { left: 50%; margin-left: -14px; top: 14px; width: 28px; height: 8px; }
+  /* the unlock banner ends above the crosshair, and the grapple ring stays off the ammo prompt */
+  body:not(.deck) #banner.pair { top: 14%; }
+  body:not(.deck) #banner.pair::before { height: 18px; margin-bottom: 2px; }
+  body:not(.deck) #ability { bottom: 146px; }
+  body:not(.deck) #speedo { bottom: 200px; }
+}
+
+
+/* ---------- 1v1 arena: the rows in #lobby on the title ---------- */
+#lobby h3 { font-family: var(--font-display); font-weight: 400; font-size: 16px; }
+#lobby .dl-last { color: var(--hazard); }
+.dl-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.dl-row span { font-weight: 700; font-size: 16px; min-width: 7em; max-width: 16em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dl-row em { font-style: normal; opacity: .85; min-height: 40px; display: flex; align-items: center; }
+.dl-asks { padding: 6px 8px; border: 2px solid var(--hazard); }
+.dl-asks span { color: var(--hazard); }
+#lobby button.quiet { background: var(--paper); }
+#lobby button:disabled { opacity: .55; }
+/* a crowded room scrolls in its own box instead of pushing the links off a laptop screen */
+@media (min-width: 601px) and (min-height: 501px) { #screen-title #lobby { max-height: 34vh; overflow-y: auto; flex-shrink: 0; } #lobby > * { flex-shrink: 0; } }
+@media (max-height: 500px) and (min-width: 641px) {
+  #screen-title #lobby { max-height: calc(100% - 28px); overflow-y: auto; }
+  #lobby .dl-asks span { flex-basis: 100%; }
+}
+
+/* ---------- 1v1 arena: the match ---------- */
+/* no waves, no robots: what only they need is put away (the radar and the mates panel would give the opponent away) */
+body.dueling :is(.wave-line, #objective, #marker, .score, .combo-line, #radar, #boss, #dread, #banner, #mates, #btn-restart) { display: none !important; }
+body.dueling #btn-pause { position: static; margin: 0; }
+#duel { position: absolute; inset: 0; }
+#duel-dim { position: absolute; inset: 0; background: rgba(8,9,22,.68); }
+#duel-score { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); display: flex; align-items: center; gap: 14px; padding: 4px 14px 5px; background: rgba(11,13,30,.82); white-space: nowrap; }
+#duel-score .ds { display: flex; align-items: center; gap: 9px; }
+#duel-score .ds span { font-weight: 700; font-size: 14px; letter-spacing: .08em; text-transform: uppercase; max-width: 8em; overflow: hidden; text-overflow: ellipsis; }
+#duel-score b { font-family: var(--font-display); font-weight: 400; font-size: 32px; line-height: 1; min-width: 1.1ch; text-align: center; }
+#duel-score .me { color: var(--you); } #duel-score .foe { color: var(--foe, var(--danger)); }
+#duel-score em { font-style: normal; font-weight: 700; font-size: 11px; letter-spacing: .12em; text-transform: uppercase; opacity: .8; }
+#duel-score em.point { color: var(--hazard); opacity: 1; }
+/* net.js's "Waiting for <name>" keeps clear of the countdown and the respawn count */
+body.dueling #net-note { top: 66%; }
+#duel-kill { position: absolute; left: 50%; top: 62px; transform: translateX(-50%); white-space: nowrap; font-weight: 700; font-size: 15px; letter-spacing: .06em; text-transform: uppercase; padding: 1px 10px; background: rgba(11,13,30,.6); }
+#duel-kill.mine { color: var(--hazard); } #duel-kill.theirs { color: var(--foe, var(--danger)); }
+#duel-count { position: absolute; left: 0; right: 0; width: fit-content; margin: 0 auto; top: calc(50% - min(170px, 30vmin)); text-align: center; font-family: var(--font-display); font-size: clamp(48px, 14vmin, 110px); line-height: 1; text-transform: uppercase; color: var(--hazard); text-shadow: 5px 5px 0 var(--ink); }
+#duel-count.pop { animation: countpop .3s ease-out; }
+#duel-count.pop2 { animation: countpop2 .3s ease-out; }
+@keyframes countpop2 { from { transform: scale(1.5); opacity: .2; } }
+@keyframes countpop { from { transform: scale(1.5); opacity: .2; } }
+#duel-down { position: absolute; left: 0; right: 0; top: 30%; display: flex; flex-direction: column; align-items: center; gap: 2px; text-align: center; padding: 0 16px; }
+#duel-down p { margin: 0 0 6px; font-family: var(--font-display); font-size: clamp(18px, 4vmin, 30px); color: var(--foe, var(--danger)); text-wrap: balance; }
+#duel-down span { font-weight: 700; font-size: 14px; letter-spacing: .14em; text-transform: uppercase; }
+#duel-down b { font-family: var(--font-display); font-weight: 400; font-size: clamp(44px, 12vmin, 96px); line-height: 1; }
+#duel-safe { position: absolute; left: 50%; top: calc(50% + 98px); transform: translateX(-50%); font-weight: 700; font-size: 13px; letter-spacing: .16em; text-transform: uppercase; color: var(--you); }
+#hud.duel-dead :is(#xhair, #hitmark, #gmark, #gtick, #grip, #killpops, #reload-cue, #dmg-dirs, #cue, #tech, #tech-label) { visibility: hidden; }
+/* where a hit came from: a short arrow just outside the crosshair */
+body.dueling .dd { left: -34px; top: -112px; width: 68px; height: 22px; transform-origin: 34px 112px; border-top-width: 6px; }
+body.dueling .dd::before { content: ''; position: absolute; left: 50%; top: -22px; margin-left: -12px; border: 12px solid transparent; border-top: 0; border-bottom: 17px solid var(--foe, var(--danger)); }
+body.dueling .dd { border-top-color: var(--foe, var(--danger)); }
+
+#duel-result { position: absolute; inset: 0; z-index: 6; display: flex; overflow-y: auto; background: rgba(11,13,30,.82); touch-action: pan-y; }
+.dr-card { margin: auto; display: flex; flex-direction: column; align-items: center; gap: clamp(8px, 2vmin, 18px); padding: 18px; text-align: center; }
+.dr-score { display: flex; align-items: baseline; gap: 16px; font-family: var(--font-display); font-size: clamp(44px, 12vmin, 90px); line-height: 1; }
+.dr-score b { font-weight: 400; } #dr-me { color: var(--you); } #dr-foe { color: var(--foe, var(--danger)); }
+.dr-score span { font: 700 16px var(--font-body); letter-spacing: .14em; text-transform: uppercase; }
+#dr-line { margin: 0; font-size: 18px; font-weight: 700; }
+.dr-card .row { justify-content: center; }
+.dr-card .slab { align-items: center; min-width: 150px; }
+.dr-card .slab:disabled { opacity: .55; }
+body.duel-over #touch { display: none !important; }
+
+/* small windows and phones */
+@media (max-height: 500px) {
+  #duel-score { top: 6px; gap: 10px; padding: 2px 10px 3px; }
+  #duel-score b { font-size: 24px; }
+  #duel-score .ds span { font-size: 12px; }
+  #duel-kill { top: 44px; font-size: 13px; }
+  #duel-count { top: 18%; }
+  #duel-down { top: 42%; }
+  #duel-safe { top: calc(50% + 76px); }
+  body.dueling .dd { top: -92px; transform-origin: 34px 92px; }
+}
+@media (max-width: 600px) and (orientation: portrait) {
+  #duel-score { top: 62px; gap: 8px; padding: 3px 8px; }
+  #duel-score b { font-size: 26px; }
+  #duel-score .ds span { font-size: 12px; max-width: 5.5em; }
+  #duel-score em { font-size: 9px; }
+  #duel-kill { top: 108px; font-size: 12px; max-width: 96%; overflow: hidden; text-overflow: ellipsis; }
+  #duel-down { top: 28%; }
+}
+
+/* ---------- options, the pause sheet's controls, loading, damage numbers ---------- */
+.links { display: flex; flex-wrap: wrap; gap: 22px; }
+#pause-view, #options-view { display: flex; flex-direction: column; gap: 14px; }
+#pause-keys { margin: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px 18px; font-size: 14px; }
+#pause-keys div { display: flex; justify-content: space-between; gap: 8px; border-bottom: 1px solid rgba(243,234,215,.2); }
+#pause-keys dt { opacity: .8; } #pause-keys dd { margin: 0; font-weight: 700; color: var(--hazard); text-align: right; }
+#screen-pause.opts .sign { width: min(100%, 600px); margin-top: 0; }
+#screen-pause.opts { background-color: rgba(11,13,30,.82); }
+#screen-pause.opts .head { font-size: clamp(26px, 6vmin, 46px); }
+.opt-group { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; }
+.opt-group h3 { margin: 0; padding-bottom: 2px; font-family: var(--font-display); font-weight: 400; font-size: 17px; color: var(--you); border-bottom: 2px solid rgba(243,234,215,.3); }
+.opt-group h4 { margin: 6px 0 0; font-size: 13px; letter-spacing: .12em; text-transform: uppercase; opacity: .8; }
+.opt { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 10px; min-height: 36px; }
+.opt-l { flex: 1 1 170px; }
+.opt-c { display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex: 0 0 264px; max-width: 100%; }
+.opt-c input[type=range] { flex: 1; min-width: 60px; accent-color: var(--hazard); touch-action: pan-y; }
+.opt-c output { flex: 0 0 3.6em; text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; }
+.ob { flex: 0 0 auto; min-width: 34px; height: 34px; padding: 0 8px; font-weight: 700; background: var(--panel); border: 2px solid rgba(243,234,215,.6); }
+.ob-wide { flex: 0 0 100%; }
+.opt-c.two .ob { flex: 1 1 0; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.opt-c.two .ob-pad { border-color: var(--you); }
+.ob[aria-pressed="true"] { background: var(--you); color: var(--ink); border-color: var(--ink); }
+@media (pointer: coarse) { .ob { min-width: 42px; height: 42px; } }
+.xh-box { position: relative; height: 92px; background: linear-gradient(160deg, #6a4b52, #1b2140 70%); border: 2px solid rgba(243,234,215,.4); }
+#xh-prev { position: absolute; left: 50%; top: 50%; width: 0; height: 0; --gap: 10px; }
+#opt-reset { align-self: flex-start; }
+#load-bar { height: 8px; width: min(100%, 360px); flex-shrink: 0; background: rgba(11,13,30,.6); border: 1px solid rgba(243,234,215,.6); }
+#load-bar i { display: block; height: 100%; width: 0; background: var(--hazard); transition: width .15s linear; }
+#over-guns { margin: 0; font-size: 15px; } #over-guns:empty, #over-record:empty { display: none; }
+#dmg-nums { position: absolute; left: 0; top: 0; }
+.dn { position: absolute; left: 0; top: 0; width: 60px; margin-left: -30px; text-align: center; font-family: var(--font-display); font-weight: 400; font-size: 15px; text-shadow: 2px 2px 0 var(--ink), -1px -1px 0 var(--ink); }
+.dn.crit { color: var(--hazard); font-size: 20px; }
+.dn.armored { color: #aab0c4; font-size: 13px; }
+.dn.kill { color: var(--danger); font-size: 22px; }
+.thr { position: absolute; left: 0; top: 0; width: 0; height: 0; margin: -12px 0 0 -13px; border-left: 13px solid transparent; border-right: 13px solid transparent; border-bottom: 22px solid var(--danger); filter: drop-shadow(0 0 2px var(--ink)); }
+/* the frame readout: under the radar and the pause button; above the pause sheet and the duel result, so it can be read there */
+#fps { position: absolute; right: max(16px, env(safe-area-inset-right)); top: calc(134px + clamp(84px, 19vmin, 140px)); z-index: 7; white-space: pre; text-align: right; font-size: 14px; font-weight: 700; line-height: 1.3; padding: 3px 7px; background: rgba(11,13,30,.72); border: 1px solid rgba(243,234,215,.35); }
+@media (max-height: 500px) { #fps { top: 144px; font-size: 13px; } }
+/* a wide phone: the buttons own the right side, so it stands at the top, between the objective and the score */
+body.deck-land #fps { right: auto; left: calc(50% + 116px); top: 6px; font-size: 11px; padding: 2px 5px; }
+body.deck-port #fps { right: 10px; top: 188px; font-size: 12px; }
+/* colours that do not ask anyone to tell red from green: danger turns orange, and a kill is also thicker */
+body.color-safe { --danger: #ff8a00; }
+body.color-safe #hitmark.kill i { width: 5px; left: -2.5px; }
+body.color-safe .mate:not(.down) u { background: #ffffff; }
+.hp.hit2 { animation: shake2 .25s linear; }
+@keyframes shake2 { 20% { transform: translateX(-6px); } 50% { transform: translateX(5px); } 80% { transform: translateX(-3px); } }
+
+/* While the Junk King is up, tips and warnings stand centred under his bar, not small at the left edge. */
+#hud.bossup #hint, body.deck-land #hud.bossup #hint { left: 50%; right: auto; top: 134px; transform: translateX(-50%); width: min(80vw, 460px); text-align: center; font-size: 15px; text-shadow: 0 0 4px rgba(11,13,30,.95), 0 2px 0 rgba(11,13,30,.9); }
+@media (max-height: 500px) { #hud.bossup #hint, body.deck-land #hud.bossup #hint { top: 92px; font-size: 13px; width: min(56vw, 360px); } }
+body.deck-land #hud.bossup #hint { width: min(34vw, 300px); }
+body.deck-port #hud.bossup #hint { left: 8px; top: 220px; transform: none; width: 140px; text-align: left; font-size: 12px; }
+
+/* ---------- phone on its side (C11-08): the action buttons are rims you can see through, and they keep to the right edge,
+   off the gun and the right hand ---------- */
+@media (max-height: 430px) and (orientation: landscape) {
+  body.deck-land #touch button { opacity: 1; border: 3px solid rgba(var(--rim), .85); background: rgba(var(--rim), .15); color: var(--paper); text-shadow: 0 0 3px #0b0d1e, 0 1px 0 #0b0d1e, 0 0 6px #0b0d1e; box-shadow: 0 0 0 1px rgba(11,13,30,.55), inset 0 0 0 1px rgba(11,13,30,.45); }
+  body.deck-land #btn-fire { --rim: 255,88,140; right: calc(12px + env(safe-area-inset-right)); bottom: 94px; width: 82px; height: 82px; }
+  body.deck-land #btn-jump { --rim: 57,230,255; right: calc(16px + env(safe-area-inset-right)); bottom: 12px; width: 74px; height: 74px; }
+  body.deck-land #btn-ads { --rim: 243,234,215; right: calc(24px + env(safe-area-inset-right)); bottom: 184px; width: 58px; height: 58px; }
+  body.deck-land #btn-slide { --rim: 255,194,26; right: calc(96px + env(safe-area-inset-right)); bottom: 10px; width: 60px; height: 60px; }
+  body.deck-land #btn-melee { --rim: 255,140,66; right: calc(100px + env(safe-area-inset-right)); bottom: 76px; width: 52px; height: 52px; }
+  body.deck-land #btn-grapple { --rim: 243,234,215; right: calc(96px + env(safe-area-inset-right)); bottom: 134px; width: 60px; height: 60px; }
+  body.deck-land #btn-reload { --rim: 243,234,215; right: calc(100px + env(safe-area-inset-right)); bottom: 200px; width: 52px; height: 52px; }
+  body.deck-land #touch button.down { background: rgba(var(--rim), .8); }
+  body.deck-land #touch #btn-ads.on { background: rgba(57,230,255,.75); border-color: var(--you); }
+  body.deck-land #touch #btn-grapple.spent { opacity: 1; background: rgba(106,112,136,.15); border-color: rgba(150,156,180,.75); color: rgba(243,234,215,.75); }
+  body.deck-land #touch #btn-reload.want { background: rgba(255,194,26,.18); animation: rimwant .9s steps(2, start) infinite; }
+  body.deck-land #weapons { gap: 3px; }
+  body.deck-land .wslot { width: 52px; height: 48px; }
+  body.deck-land .wslot .a b { font-size: 15px; }
+  body.deck-land #ammo { top: 130px; }
+  body.deck-land #hint { left: max(184px, calc(env(safe-area-inset-left) + 174px)); top: 136px; width: 190px; }
+}
+@keyframes rimwant { to { border-color: var(--hazard); box-shadow: 0 0 10px 2px var(--hazard); } }
+@media (max-height: 430px) and (max-width: 720px) and (orientation: landscape) {
+  body.deck-land #weapons { top: 100px; }
+  body.deck-land #ammo { top: 154px; }
+  body.deck-land .wslot { width: 46px; }
+  body.deck-land #hint { left: 162px; top: 156px; width: 130px; }
+}
+/* a narrow phone on its side: the objective stays on one line, so it stays off the King's name below it */
+@media (max-width: 720px) and (orientation: landscape) {
+  body.deck-land .obj-row { font-size: 11px; letter-spacing: .03em; gap: 6px; }
+  body.deck-land #objective { width: 200px; }
+}
+/* a very short one: the rows close up, so the top button stays under the pause button */
+@media (max-height: 380px) and (orientation: landscape) {
+  body.deck-land #btn-slide { bottom: 8px; }
+  body.deck-land #btn-melee { bottom: 72px; width: 50px; height: 50px; }
+  body.deck-land #btn-grapple { bottom: 126px; width: 58px; height: 58px; }
+  body.deck-land #btn-reload { bottom: 188px; width: 48px; height: 48px; }
+  body.deck-land #btn-ads { bottom: 179px; width: 54px; height: 54px; }
+}
+/* short screens: a wave banner stands below the line under the King's bar */
+@media (max-height: 500px) { #hud.bossup #banner { top: max(29%, 116px); } }
+
+/* a small window played with a mouse: the top of the screen is three columns (armour, objective and the King's bar, score) and
+   none may reach into another. At 640 x 360 the objective lay across the armour number and the King's name across the wave line */
+@media (max-width: 900px) and (orientation: landscape), (max-height: 500px) and (orientation: landscape) {
+  body:not(.deck) .hp-label { display: none; }
+  body:not(.deck) .hp-bar { width: 100px; }
+  body:not(.deck) .wave-line { font-size: 11px; letter-spacing: .04em; gap: 5px; }
+  body:not(.deck) .wave-line b { font-size: 14px; }
+  body:not(.deck) #objective { top: 6px; width: min(300px, calc(100vw - 420px)); gap: 2px; }
+  body:not(.deck) .obj-row { font-size: 12px; line-height: 1.2; letter-spacing: .03em; gap: 8px; }
+  body:not(.deck) #boss { top: 50px; width: min(300px, calc(100vw - 370px)); }
+  body:not(.deck) #boss-name { font-size: 12px; }
+  body:not(.deck) #boss-mode { font-size: 9px; letter-spacing: .02em; white-space: nowrap; }
+}

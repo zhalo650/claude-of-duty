@@ -1,0 +1,398 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Claude of Duty</title>
+<meta name="claude:search" content="Claude of Duty is a first-person shooter that runs in the browser: you wall run, slide and grapple around a junkyard, and fight waves of haywire robots with five guns that reload, or duel a friend in a 1v1 arena.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@500;700&family=Bungee&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/game.css">
+<link rel="stylesheet" href="css/lobby.css">
+</head>
+<body>
+<div id="game">
+  <canvas id="view" aria-label="Claude of Duty game view"></canvas>
+  <div id="vignette"></div>
+  <!-- Phones and tablets: the thumb controls get their own strip beside or under the view -->
+  <div id="deck" aria-hidden="true"></div>
+
+  <!-- In-game heads-up display -->
+  <div id="hud" hidden>
+    <!-- Rail scope: shown with the opacity of G.ws.scoped -->
+    <div id="scope" hidden>
+      <svg viewBox="-100 -100 200 200" preserveAspectRatio="xMidYMid meet" aria-hidden="true">
+        <defs>
+          <radialGradient id="sc-lens" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="92">
+            <stop offset="0" stop-color="#7fe6ff" stop-opacity=".03"></stop>
+            <stop offset=".68" stop-color="#5cc9ee" stop-opacity=".08"></stop>
+            <stop offset=".86" stop-color="#14405a" stop-opacity=".26"></stop>
+            <stop offset="1" stop-color="#000" stop-opacity=".9"></stop>
+          </radialGradient>
+        </defs>
+        <circle r="92" fill="url(#sc-lens)"></circle>
+        <path class="sc-glint" d="M-74 -30 A80 80 0 0 1 -30 -74"></path>
+        <g class="sc-halo">
+          <path d="M-92 0H-4 M4 0H92 M0 -92V-4 M0 4V92"></path>
+        </g>
+        <g class="sc-line">
+          <path d="M-92 0H-4 M4 0H92 M0 -92V-4 M0 4V92"></path>
+          <path d="M-12 -2.2V2.2 M-24 -3V3 M-36 -2.2V2.2 M12 -2.2V2.2 M24 -3V3 M36 -2.2V2.2"></path>
+          <path d="M-7 14H7 M-5 26H5 M-3.5 38H3.5 M-2.5 50H2.5"></path>
+        </g>
+        <path class="sc-post" d="M-92 0H-50 M50 0H92 M0 60V92"></path>
+        <g class="sc-num"><text x="9.5" y="15.8">40</text><text x="7.5" y="27.8">60</text><text x="6" y="39.8">80</text><text x="5" y="51.8">100</text></g>
+        <circle class="sc-charge" id="scope-charge" r="9" transform="rotate(-90)"></circle>
+        <circle class="sc-dot" r="1.1"></circle>
+        <path class="sc-mask" fill-rule="evenodd" d="M-4000 -4000H4000V4000H-4000Z M-92 0a92 92 0 1 0 184 0a92 92 0 1 0 -184 0Z"></path>
+        <circle class="sc-rim" r="93.2"></circle>
+        <circle class="sc-edge" r="91.6"></circle>
+      </svg>
+    </div>
+    <!-- 1v1 arena: score, countdown, kill line and respawn (hud.js, from G.duel) -->
+    <div id="duel" hidden>
+      <div id="duel-dim" hidden></div>
+      <div id="duel-score">
+        <div class="ds me"><span>You</span><b id="duel-me">0</b></div>
+        <em id="duel-to">First to 7</em>
+        <div class="ds foe"><b id="duel-foe">0</b><span id="duel-foe-name">Opponent</span></div>
+      </div>
+      <div id="duel-kill" hidden></div>
+      <div id="duel-count" aria-live="assertive" hidden></div>
+      <div id="duel-down" hidden><p id="duel-by"></p><span>Back in</span><b id="duel-down-n"></b></div>
+      <div id="duel-safe" hidden>Shielded</div>
+    </div>
+    <div id="dread" hidden><i id="dread-edge"></i><i id="dread-glow"></i><span id="dread-tag"><i id="dread-arrow"></i><b>The Junk King</b><em id="dread-dist"></em></span></div>
+
+    <div class="hud-tl">
+      <div class="hp" id="hp">
+        <span class="hp-label">Armour</span>
+        <div class="hp-bar"><div id="hp-lag"></div><div id="hp-fill"></div><i id="hp-floor"></i></div>
+        <span id="hp-num">100</span>
+        <span id="hp-hit"></span>
+      </div>
+      <div id="hp-warn" hidden></div>
+      <div class="wave-line">Wave <b id="wave-num">1</b><span class="sep"></span>Robots left <b id="foes-num">0</b></div>
+      <div id="od-wrap" hidden><span>Overdrive</span><div class="od-bar"><div id="od-fill"></div></div></div>
+      <div id="mates" hidden></div>
+    </div>
+
+    <div class="hud-tr">
+      <div class="score"><span id="score-num">0</span></div>
+      <div class="combo-line"><span id="combo">x1</span><div class="combo-bar"><div id="combo-fill"></div></div></div>
+      <canvas id="radar" width="132" height="132" aria-hidden="true"></canvas>
+      <button id="btn-pause" type="button" aria-label="Pause">II</button>
+    </div>
+
+    <div id="objective">
+      <div class="obj-row"><span id="obj-label"></span><b id="obj-count"></b></div>
+      <div class="obj-bar" id="obj-bar"><div id="obj-fill"></div></div>
+    </div>
+
+    <div id="boss" hidden>
+      <div class="boss-head"><span id="boss-name">The Junk King</span><span id="boss-mode"></span></div>
+      <div class="boss-bar"><div id="boss-fill"></div><i id="boss-t1"></i><i id="boss-t2"></i></div>
+    </div>
+
+    <div id="banner" aria-live="polite"><div id="banner-main"></div><div id="banner-sub"></div></div>
+
+    <div id="marker" hidden><i class="mk-arrow"></i><i class="mk-diamond"></i><span class="mk-text"><b id="mk-label"></b><em id="mk-dist"></em></span></div>
+    <div id="gmark" hidden><i></i><i></i><i></i><i></i></div>
+    <div id="gtick" hidden></div>
+
+    <div id="dmg-dirs"></div>
+    <div id="dmg-nums" aria-hidden="true"></div>
+    <b id="fps" hidden></b>
+    <div id="xhair" class="xh"><i></i><i></i><i></i><i></i><u></u></div>
+    <b id="hitmark"><i></i><i></i><i></i><i></i><u></u><u></u><u></u><u></u></b>
+    <div id="killpops" aria-hidden="true"></div>
+    <!-- Wall grip: one arc low and left of the crosshair, drawn in screen pixels (radius 70 about a point 12 px left of it).
+         It drains from the upper end down. -->
+    <div id="grip" hidden>
+      <svg viewBox="-90 -90 180 180" aria-hidden="true">
+        <path class="gr-out" d="M-39.8 64.2 A70 70 0 0 1 -76.1 -28"></path>
+        <path class="gr-track" d="M-41.6 63.4 A70 70 0 0 1 -76.9 -26.2"></path>
+        <path class="gr-fill" id="grip-fill" d="M-41.6 63.4 A70 70 0 0 1 -76.9 -26.2"></path>
+      </svg>
+      <b id="grip-word" hidden>No grip</b>
+    </div>
+    <div id="tech" hidden>
+      <svg viewBox="-80 -80 160 160" aria-hidden="true">
+        <circle class="t-track" r="66"></circle>
+        <circle class="t-sweet" id="tech-sweet" r="66"></circle>
+        <circle class="t-fill" id="tech-fill" r="66"></circle>
+        <g id="tech-hand"><path d="M0 -54 L7 -78 L-7 -78 Z"></path></g>
+      </svg>
+    </div>
+    <div id="tech-label"></div>
+    <!-- Kick and mantle boost: a short timing bar under the crosshair -->
+    <div id="cue" hidden><div class="cue-bar"><i id="cue-sweet"></i><i id="cue-hand"></i></div><b id="cue-word"></b></div>
+    <div id="speedo"><b id="speed-num">0</b><span>km/h</span></div>
+    <div id="reload-cue" hidden></div>
+
+    <div id="weapons"></div>
+    <div id="hint"></div>
+    <div id="ammo">
+      <div id="ammo-prompt"></div>
+      <div class="ammo-main">
+        <div class="ammo-info"><span id="ammo-gun"></span><span class="ammo-res"><b id="ammo-res-num"></b><i id="ammo-res-name"></i></span></div>
+        <div class="ammo-ring">
+          <svg viewBox="-50 -50 100 100" aria-hidden="true">
+            <circle class="a-track" r="44"></circle>
+            <circle class="a-mag" id="ammo-magarc" r="44"></circle>
+            <circle class="a-rel" id="ammo-relarc" r="44"></circle>
+          </svg>
+          <b id="ammo-mag">0</b>
+        </div>
+      </div>
+    </div>
+    <div id="ability">
+      <div class="ab-ring">
+        <svg viewBox="-30 -30 60 60" aria-hidden="true">
+          <circle class="ab-track" r="25"></circle>
+          <circle class="ab-cd" id="ab-cd" r="25"></circle>
+          <path class="ab-hook" d="M0 -13 V3 M-9 0 C-9 14 9 14 9 0 M-9 0 l-3 4 M9 0 l3 4 M-3 -13 H3"></path>
+        </svg>
+      </div>
+      <div class="ab-text"><span class="ab-name">Grapple</span><span id="ab-pips"></span></div>
+      <kbd id="ab-key">Q</kbd>
+    </div>
+  </div>
+
+  <!-- Touch controls: shown after the first touch -->
+  <div id="touch" hidden>
+    <div id="stick"><div id="stick-nub"></div></div>
+    <button id="btn-fire" type="button" aria-label="Fire">FIRE</button>
+    <button id="btn-jump" type="button" aria-label="Jump">JUMP</button>
+    <button id="btn-slide" type="button" aria-label="Slide">SLIDE</button>
+    <button id="btn-grapple" type="button" aria-label="Grapple">HOOK</button>
+    <button id="btn-ads" type="button" aria-label="Aim">AIM</button>
+    <button id="btn-reload" type="button" aria-label="Reload">LOAD</button>
+    <button id="btn-melee" type="button" aria-label="Punch">PUNCH</button>
+  </div>
+
+  <!-- Title -->
+  <section id="screen-title" class="screen">
+    <div class="sign">
+      <h1 class="logo" aria-label="Claude of Duty"><span class="l1">Claude of</span><span class="l2">Duty</span></h1>
+      <div class="stripe" aria-hidden="true"></div>
+      <p class="tagline">The junkyard robots have gone haywire. Wall run, slide and grapple around the yard, and scrap every wave they send.</p>
+
+      <div class="diffs" role="group" aria-label="Pick a difficulty to start">
+        <button type="button" class="slab" data-diff="chill"><b>Chill</b><small>Softer hits, armour repairs itself</small></button>
+        <button type="button" class="slab slab-main" data-diff="normal"><b>Normal</b><small>A fair fight. You are fragile</small></button>
+        <button type="button" class="slab slab-hot" data-diff="hard"><b>Meltdown</b><small>More robots, harder hits</small></button>
+      </div>
+      <div id="load-bar" role="progressbar" aria-label="Loading sounds" hidden><i></i></div>
+      <p id="best-line" class="best"></p>
+      <!-- 1v1 arena: who is here and the challenge (drawn by hud.js from SS.net.lobby) -->
+      <div id="lobby"></div>
+
+      <div class="links">
+        <button type="button" id="btn-how" class="link-btn">How to play</button>
+        <button type="button" id="btn-options" class="link-btn">Options</button>
+      </div>
+      <ul class="teaser">
+        <li><b>Move fast.</b> Sprint, slide, double jump, run on walls and swing on the grapple.</li>
+        <li><b>Five guns.</b> Each one reloads by hand. Aim for heads and glowing weak points.</li>
+        <li><b>Up close.</b> Punch a robot that gets in your face.</li>
+      </ul>
+    </div>
+  </section>
+
+  <!-- How to play (opened and closed by hud.js) -->
+  <section id="screen-how" class="screen" hidden>
+    <div class="sign sign-wide">
+      <h2 class="head">How to play</h2>
+      <div class="stripe" aria-hidden="true"></div>
+      <div class="tabs" role="tablist" aria-label="Pick your controls">
+        <button type="button" class="tab" role="tab" data-how="keys">Keyboard and mouse</button>
+        <button type="button" class="tab" role="tab" data-how="touch">Touch screen</button>
+        <button type="button" class="tab" role="tab" data-how="pad">Gamepad</button>
+      </div>
+
+      <dl class="how" data-how-panel="keys">
+        <div><dt>Move</dt><dd><span data-bind="key:move"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span> to move, the mouse to look. Hold <span data-bind="key:sprint"><kbd>Shift</kbd></span> to sprint.</dd></div>
+        <div><dt>Slide</dt><dd><span data-bind="key:slide"><kbd>C</kbd> or <kbd>Ctrl</kbd></span> while running. Jump out of a slide to keep its speed.</dd></div>
+        <div><dt>Jump</dt><dd><span data-bind="key:jump"><kbd>Space</kbd></span>. Press it again in the air for a double jump.</dd></div>
+        <div><dt>Wall run</dt><dd>Jump along a tall wall while moving fast and you run on it by yourself. In a narrow lane, push toward the wall. <span data-bind="key:jump"><kbd>Space</kbd></span> kicks you off. Kick from wall to wall to go faster. Walls spend grip (the arc left of the crosshair): land to get it back.</dd></div>
+        <div><dt>Wall bounce</dt><dd>Hit a wall head on at speed and a ring appears around the crosshair. Press <span data-bind="key:jump"><kbd>Space</kbd></span> while the pointer is in the bright part.</dd></div>
+        <div><dt>Mantle and vault</dt><dd>Jump at a ledge and your hands pull you up. Press <span data-bind="key:jump"><kbd>Space</kbd></span> at the top, as the small bar under the crosshair lights up, for a boost forward. Sprint into something low to hop over it.</dd></div>
+        <div><dt>Grapple</dt><dd>Hold <span data-bind="key:grapple"><kbd>Q</kbd> or <kbd>Middle click</kbd></span> to fire the hook from your wrist. Let go at the bottom of the swing to fly. Blue corners mark a hanging anchor; a small tick beside the crosshair means a wall or a robot is in reach.</dd></div>
+        <div><dt>Shoot and aim</dt><dd><span data-bind="key:fire"><kbd>Left click</kbd></span> fires. Hold <span data-bind="key:aim"><kbd>Right click</kbd></span> to aim down the sights. The Rail Lance has a scope: hold fire to charge it.</dd></div>
+        <div><dt>Reload</dt><dd><span data-bind="key:reload"><kbd>R</kbd></span>. Every gun has a magazine, so reload when it is quiet.</dd></div>
+        <div><dt>Guns</dt><dd><span data-bind="key:guns"><kbd>1</kbd> to <kbd>5</kbd></span>, the wheel or <span data-bind="key:next"><kbd>E</kbd></span> switch guns.</dd></div>
+        <div><dt>Punch</dt><dd><span data-bind="key:melee"><kbd>V</kbd></span>. A quick lunge for robots that get close.</dd></div>
+        <div><dt>Look over</dt><dd><span data-bind="key:inspect"><kbd>F</kbd></span> turns the gun in your hands.</dd></div>
+        <div><dt>Pause</dt><dd><kbd>Esc</kbd> or <span data-bind="key:pause"><kbd>P</kbd></span>.</dd></div>
+      </dl>
+
+      <dl class="how" data-how-panel="touch" hidden>
+        <div><dt>Move</dt><dd>Left thumb anywhere on the left side. Push the stick all the way to sprint.</dd></div>
+        <div><dt>Look</dt><dd>Drag with your right thumb.</dd></div>
+        <div><dt>Slide</dt><dd><kbd>SLIDE</kbd> while running. Jump out of a slide to keep its speed.</dd></div>
+        <div><dt>Jump</dt><dd><kbd>JUMP</kbd>. Tap it again in the air for a double jump.</dd></div>
+        <div><dt>Wall run</dt><dd>Jump along a tall wall while moving fast and you run on it by yourself. In a narrow lane, push toward the wall. <kbd>JUMP</kbd> kicks you off. Kick from wall to wall to go faster. Walls spend grip (the arc left of the crosshair): land to get it back.</dd></div>
+        <div><dt>Wall bounce</dt><dd>Hit a wall head on at speed and a ring appears around the crosshair. Tap <kbd>JUMP</kbd> while the pointer is in the bright part.</dd></div>
+        <div><dt>Mantle and vault</dt><dd>Jump at a ledge and your hands pull you up. Tap <kbd>JUMP</kbd> at the top, as the small bar under the crosshair lights up, for a boost forward. Sprint into something low to hop over it.</dd></div>
+        <div><dt>Grapple</dt><dd>Hold <kbd>HOOK</kbd> to fire the hook from your wrist. Let go at the bottom of the swing to fly. Blue corners mark a hanging anchor; a small tick beside the crosshair means a wall or a robot is in reach.</dd></div>
+        <div><dt>Shoot and aim</dt><dd><kbd>FIRE</kbd> shoots. With auto-fire on, the gun also fires when a robot is in your sights. <kbd>AIM</kbd> turns the sights on and off.</dd></div>
+        <div><dt>Reload</dt><dd><kbd>LOAD</kbd>, or tap the gun you are holding.</dd></div>
+        <div><dt>Guns</dt><dd>Tap another gun to switch to it.</dd></div>
+        <div><dt>Punch</dt><dd><kbd>PUNCH</kbd>. A quick lunge for robots that get close.</dd></div>
+        <div><dt>Look over</dt><dd>Tap the big ammo number.</dd></div>
+      </dl>
+
+      <dl class="how" data-how-panel="pad" hidden>
+        <div><dt>Move</dt><dd>Left stick to move, right stick to look. <span data-bind="pad:sprint">Click the left stick</span> to sprint.</dd></div>
+        <div><dt>Slide</dt><dd><span data-bind="pad:slide"><kbd>B</kbd></span> while running. Jump out of a slide to keep its speed.</dd></div>
+        <div><dt>Jump</dt><dd><span data-bind="pad:jump"><kbd>A</kbd></span>. Press it again in the air for a double jump.</dd></div>
+        <div><dt>Wall run</dt><dd>Jump along a tall wall while moving fast and you run on it by yourself. In a narrow lane, push toward the wall. <span data-bind="pad:jump"><kbd>A</kbd></span> kicks you off. Kick from wall to wall to go faster. Walls spend grip (the arc left of the crosshair): land to get it back.</dd></div>
+        <div><dt>Wall bounce</dt><dd>Hit a wall head on at speed and a ring appears around the crosshair. Press <span data-bind="pad:jump"><kbd>A</kbd></span> while the pointer is in the bright part.</dd></div>
+        <div><dt>Mantle and vault</dt><dd>Jump at a ledge and your hands pull you up. Press <span data-bind="pad:jump"><kbd>A</kbd></span> at the top, as the small bar under the crosshair lights up, for a boost forward. Sprint into something low to hop over it.</dd></div>
+        <div><dt>Grapple</dt><dd>Hold <span data-bind="pad:grapple"><kbd>LB</kbd></span> to fire the hook from your wrist. Let go at the bottom of the swing to fly. Blue corners mark a hanging anchor; a small tick beside the crosshair means a wall or a robot is in reach.</dd></div>
+        <div><dt>Shoot and aim</dt><dd><span data-bind="pad:fire"><kbd>RT</kbd></span> fires. Hold <span data-bind="pad:aim"><kbd>LT</kbd></span> to aim down the sights. The Rail Lance has a scope: hold fire to charge it.</dd></div>
+        <div><dt>Reload</dt><dd><span data-bind="pad:reload"><kbd>X</kbd></span>. Every gun has a magazine, so reload when it is quiet.</dd></div>
+        <div><dt>Guns</dt><dd><span data-bind="pad:next"><kbd>Y</kbd> or <kbd>RB</kbd></span> switches guns.</dd></div>
+        <div><dt>Punch</dt><dd><span data-bind="pad:melee">Click the right stick</span>.</dd></div>
+        <div><dt>Look over</dt><dd><span data-bind="pad:inspect"><kbd>D-pad up</kbd></span>.</dd></div>
+        <div><dt>Pause</dt><dd><kbd>Start</kbd>.</dd></div>
+      </dl>
+
+      <dl class="how how-more">
+        <div><dt>Twin Rivets</dt><dd>Survive to wave <span id="how-pair-wave">11</span> and the Rivet becomes a pair, one in each hand: shots take turns and there are no sights.</dd></div>
+        <div><dt>Low blocks</dt><dd>Walk straight into a block about waist high and keep pushing: you climb onto it.</dd></div>
+        <div><dt>1v1 arena</dt><dd>Press Challenge next to a name on the title screen. Two players, one arena: first to 7 kills wins.</dd></div>
+        <div><dt>Duel rules</dt><dd>All five guns from the start. Armour and ammunition come back at their spots in the arena, and armour refills after a few seconds without a hit. Head hits count for more.</dd></div>
+        <div><dt>Who can join</dt><dd>A second device signed in to the same account, or an invited guest. A shared link alone connects nobody.</dd></div>
+        <div><dt>Waves</dt><dd>Scrap every robot to clear the wave. You get a short breather and supplies, then a bigger wave comes. New guns unlock as you last longer.</dd></div>
+        <div><dt>Weak points</dt><dd>Heads and glowing spots take far more damage. Every fifth wave brings the Junk King, a huge machine: aim high and keep moving.</dd></div>
+        <div><dt>Armour</dt><dd>Your armour only creeps back a little by itself (on Chill it repairs fully). The rest comes from repair pickups.</dd></div>
+      </dl>
+      <div class="row">
+        <button type="button" id="btn-how-back" class="slab slab-main"><b>Back</b></button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Pause and options -->
+  <section id="screen-pause" class="screen" hidden>
+    <div class="sign sign-small">
+      <h2 class="head" id="pause-title">Paused</h2>
+      <div class="stripe" aria-hidden="true"></div>
+      <div class="row">
+        <button type="button" id="btn-resume" class="slab slab-main"><b>Resume</b></button>
+        <button type="button" id="btn-restart" class="slab"><b>Restart</b></button>
+        <button type="button" id="btn-quit" class="slab"><b>Quit to title</b></button>
+        <button type="button" id="btn-back" class="slab slab-main" hidden><b>Back</b></button>
+      </div>
+      <div id="pause-view">
+        <div class="links">
+          <button type="button" id="btn-opts-2" class="link-btn">Options</button>
+          <button type="button" id="btn-how-2" class="link-btn">How to play</button>
+        </div>
+        <dl id="pause-keys" aria-label="Controls"></dl>
+      </div>
+      <div id="options-view" hidden>
+        <button type="button" id="opt-close" class="link-btn">Back to the pause sheet</button>
+        <div id="options"></div>
+        <button type="button" id="opt-reset" class="slab"><b>Reset to defaults</b></button>
+      </div>
+      <!-- main.js still binds these: hud.js shows its own controls in #options -->
+      <div hidden>
+        <input id="set-sens" type="range" min="0.3" max="2.5" step="0.1" value="1">
+        <input id="set-sound" type="checkbox" checked>
+        <input id="set-music" type="checkbox">
+        <select id="set-autofire"><option value="touch">touch</option><option value="always">always</option><option value="never">never</option></select>
+        <input id="set-invert" type="checkbox">
+      </div>
+    </div>
+  </section>
+
+  <!-- Game over -->
+  <section id="screen-over" class="screen" hidden>
+    <div class="sign sign-small">
+      <p class="wordmark">Claude of Duty</p>
+      <h2 class="head head-hot" id="over-title">Scrapped!</h2>
+      <div class="stripe" aria-hidden="true"></div>
+      <p id="over-line" class="tagline"></p>
+      <dl class="stats">
+        <div><dt>Score</dt><dd id="over-score">0</dd></div>
+        <div><dt>Wave</dt><dd id="over-wave">1</dd></div>
+        <div><dt>Robots scrapped</dt><dd id="over-kills">0</dd></div>
+        <div><dt>Accuracy</dt><dd id="over-acc">0%</dd></div>
+        <div><dt>Time alive</dt><dd id="over-time">0:00</dd></div>
+        <div><dt>Best streak</dt><dd id="over-streak">0</dd></div>
+      </dl>
+      <p id="over-guns"></p>
+      <p id="over-record" class="best"></p>
+      <p id="over-best" class="best"></p>
+      <div class="row">
+        <button type="button" id="btn-again" class="slab slab-main"><b>Play again</b></button>
+        <button type="button" id="btn-menu" class="slab"><b>Change difficulty</b></button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 1v1 arena: the result (above the pause sheet and the thumb controls) -->
+  <section id="duel-result" hidden>
+    <div class="dr-card">
+      <h2 class="head" id="dr-title">You win</h2>
+      <div class="dr-score"><b id="dr-me">0</b><span>to</span><b id="dr-foe">0</b></div>
+      <p id="dr-line"></p>
+      <div class="row">
+        <button type="button" id="dr-rematch" class="slab slab-main"><b>Rematch</b></button>
+        <button type="button" id="dr-leave" class="slab"><b>Leave</b></button>
+      </div>
+    </div>
+  </section>
+
+  <div id="fatal" hidden></div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="js/core.js"></script>
+<script src="js/balance.js"></script>
+<script src="js/audio.js"></script>
+<script src="js/sfx/guns.js"></script>
+<script src="js/sfx/move.js"></script>
+<script src="js/music.js"></script>
+<script src="js/input.js"></script>
+<script src="js/world.js"></script>
+<script src="js/fx.js"></script>
+<script src="js/kit.js"></script>
+<script src="js/guns/pistol.js"></script>
+<script src="js/guns/smg.js"></script>
+<script src="js/guns/shotgun.js"></script>
+<script src="js/guns/rail.js"></script>
+<script src="js/guns/launcher.js"></script>
+<script src="js/guns/arms.js"></script>
+<script src="js/bots/scuttler.js"></script>
+<script src="js/bots/zapper.js"></script>
+<script src="js/bots/drone.js"></script>
+<script src="js/bots/bruiser.js"></script>
+<script src="js/bots/boss.js"></script>
+<script src="js/avatar.js"></script>
+<script src="js/bots.js"></script>
+<script src="js/king.js"></script>
+<script src="js/hud.js"></script>
+<script src="js/player.js"></script>
+<script src="js/grapple.js"></script>
+<script src="js/weapons.js"></script>
+<script src="js/viewmodel.js"></script>
+<script src="js/vm/pistol.js"></script>
+<script src="js/vm/smg.js"></script>
+<script src="js/vm/shotgun.js"></script>
+<script src="js/vm/rail.js"></script>
+<script src="js/vm/launcher.js"></script>
+<script src="js/props.js"></script>
+<script src="js/stage.js"></script>
+<script src="js/duel.js"></script>
+<script src="js/net.js"></script>
+<script src="js/link.js"></script>
+<script src="js/mates.js"></script>
+<script src="js/game.js"></script>
+<script src="js/main.js"></script>
+</body>
+</html>

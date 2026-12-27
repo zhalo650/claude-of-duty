@@ -1,0 +1,55 @@
+/* Claude of Duty: playing together. The #lobby box itself is styled in game.css; this is what net.js adds. */
+#lobby p { font-weight: 700; }
+#lobby li { font-size: 13px; }
+#lobby button:disabled { opacity: .6; }
+/* "Waiting for host", "You are down": over the view, under the menus */
+#net-note { position: absolute; left: 50%; top: 30%; transform: translateX(-50%); z-index: 4; pointer-events: none; white-space: nowrap;
+  padding: 8px 18px; background: rgba(11,13,30,.82); border: 2px solid var(--you, #39e6ff); color: #f2f6ff;
+  font: 700 clamp(15px, 2.4vw, 22px) / 1.2 'Barlow Semi Condensed', system-ui, sans-serif; letter-spacing: .08em; text-transform: uppercase; }
+#net-note[hidden] { display: none; }
+/* the 1v1 lobby: one row a player, the name and what can be done about them */
+#lobby ul.duel-list { flex-direction: column; align-items: stretch; }
+#lobby ul.duel-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; max-width: none; white-space: normal; border-width: 0 0 0 3px; }
+#lobby li em { font-style: normal; font-size: 12px; opacity: .85; }
+#lobby li button { margin-left: auto; }
+#lobby li button + button { margin-left: 0; }
+/* a challenge (or "Opponent left"), over every screen */
+#net-ask { position: absolute; left: 50%; top: max(10px, env(safe-area-inset-top, 0px)); transform: translateX(-50%); z-index: 60; box-sizing: border-box;
+  width: max-content; max-width: min(470px, calc(100% - 20px)); display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px 14px; padding: 10px 16px;
+  background: rgba(11,13,30,.95); border: 2px solid var(--you, #39e6ff); color: #f2f6ff; pointer-events: auto;
+  font: 700 clamp(15px, 2vw, 19px) / 1.25 'Barlow Semi Condensed', system-ui, sans-serif; }
+#net-ask[hidden], #net-ask [hidden], #net-length[hidden] { display: none; }
+#net-ask small { font-size: 13px; font-weight: 600; opacity: .8; }
+#net-ask small:empty { display: none; }
+#net-ask div { display: flex; gap: 8px; }
+#net-ask button, #net-length button { font: 700 15px / 1 'Barlow Semi Condensed', system-ui, sans-serif; text-transform: uppercase; letter-spacing: .06em;
+  min-height: 34px; padding: 6px 14px; cursor: pointer; color: #f2f6ff; background: transparent; border: 2px solid rgba(242,246,255,.45); }
+#net-ask #btn-toast-accept { background: var(--you, #39e6ff); border-color: var(--you, #39e6ff); color: #0b0d1e; }
+#net-ask button:disabled { opacity: .6; }
+/* the challenger picks the length of the match */
+#net-length { display: flex; align-items: center; justify-content: flex-start; flex-wrap: wrap; gap: 8px; margin: 6px 0; font-size: 13px; font-weight: 700; color: #f2f6ff; }
+#net-length button[aria-pressed="true"] { background: var(--you, #39e6ff); border-color: var(--you, #39e6ff); color: #0b0d1e; }
+/* the game-over screen: what the keys do */
+#over-keys { display: block; margin-top: 8px; opacity: .75; font-size: 13px; }
+#over-keys[hidden], #btn-retry[hidden] { display: none; }
+
+/* lead: the one big duel button */
+#btn-duel-quick { display: block; width: 100%; font-size: 1.25rem; padding: 14px 16px; margin: 6px 0 8px; }
+#lobby .dl-diag { display: block; opacity: 0.75; margin-top: 6px; }
+/* a duel over a slow road says so, under the score, for as long as it lasts */
+#net-lag { position: absolute; left: 50%; top: calc(env(safe-area-inset-top, 0px) + 58px); transform: translateX(-50%); z-index: 4; pointer-events: none; white-space: nowrap;
+  padding: 3px 10px; background: rgba(11,13,30,.82); border: 1px solid #ff5a36; color: #ffb4a3;
+  font: 700 clamp(11px, 1.6vw, 14px) / 1.2 'Barlow Semi Condensed', system-ui, sans-serif; letter-spacing: .08em; text-transform: uppercase; }
+#net-lag[hidden] { display: none; }
+
+/* lead: a copy of the game on a plain web host. The invitation is the page's own address; under it, where things stand */
+#lobby .dl-invite { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; width: 100%; box-sizing: border-box; }
+#lobby .dl-invite small { flex-basis: 100%; }
+#lobby .dl-url { flex: 1 1 9em; min-width: 0; padding: 5px 8px; background: rgba(0,0,0,.4); border: 1px solid rgba(242,246,255,.4); color: #f2f6ff;
+  font-size: 13px; line-height: 1.25; overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; cursor: text; }
+#lobby #btn-duel-copy, #lobby #btn-duel-retry { min-height: 32px; padding: 4px 12px; font-size: 13px; box-shadow: 2px 2px 0 rgba(0,0,0,.6); }
+#lobby .dl-here::before { content: ''; display: inline-block; width: 9px; height: 9px; margin-right: 7px; border-radius: 50%; background: #ffc21a; }
+#lobby .dl-here[data-state="linked"]::before { background: #5dff8f; }
+#lobby .dl-here[data-state="full"]::before, #lobby .dl-here[data-state="down"]::before, #lobby .dl-here[data-state="blocked"]::before,
+#lobby .dl-here[data-state="unable"]::before { background: #ff5a36; }
+#lobby #btn-duel-retry { margin: 2px 0 2px 10px; vertical-align: middle; }
