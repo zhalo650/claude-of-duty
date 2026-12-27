@@ -1010,12 +1010,44 @@
     return (SLIDE[id] = far > 0 ? -Math.min(far, 0.034) : near < 0 && near > -1 ? Math.min(-near, 0.012) : 0);
   }
   VM.gripSlides = SLIDE;
+  /* C20: how each hand HOLDS each gun: measured once, off line, against the gun's own metal (palm on the grip, fingers wrapped
+     round it, thumb opposed), and used as it stands whenever the hand is home. The fit below is for every other moment.
+     at: from the grip anchor; turn: in gun space; q: the nine finger joints (index, the other three, thumb); trig: where the index
+     lies on each blade (height, face, lean, share of the pad, bend, road in) */
+  const HOLDS = VM.HOLDS = {
+    '0R': { at: [0.03, -0.006, 0.013], turn: [0.02447, -0.09396, 0.06724, 0.993], q: [[0.0198, 0.1405, 0.0028, 0.9899], [0, 0.1889, 0, 0.982], [0, 0.1361, 0, 0.9907], [0, 0.5952, 0, 0.8036], [0, 0.3899, 0, 0.9209], [0, 0.2508, 0, 0.968], [0.7066, -0.0107, 0.7075, -0.0026], [0, 0.492, 0, 0.8706], [0, 0.2237, 0, 0.9747]], trig: { trigger: [-0.01964, -0.00157, 0.37, 0.764, 0.001, 2] } },
+    '0L': { at: [-0.0385, -0.02377, -0.01239], turn: [-0.00389, -0.15275, 0.21847, 0.96381], q: [[0.0001, -0.7148, -0.0001, 0.6994], [0, -0.7675, 0, 0.641], [0, -0.1729, 0, 0.9849], [0, -0.6899, 0, 0.7239], [0, -0.7675, 0, 0.641], [0, -0.3186, 0, 0.9479], [0.3198, -0.0022, -0.8959, 0.3082], [0, -0.0127, 0, 0.9999], [0, -0.3703, 0, 0.9289]] },
+    'TR': { at: [0.03, -0.008, 0.013], turn: [0.02793, -0.09868, 0.05671, 0.99311], q: [[0.0093, 0.1987, 0.0019, 0.98], [0, 0.1435, 0, 0.9896], [0, 0, 0, 1], [0, 0.5952, 0, 0.8036], [0, 0.3588, 0, 0.9334], [0, 0.2903, 0, 0.9569], [0.7239, -0.0122, 0.6898, -0.0024], [0, 0.5438, 0, 0.8392], [0, 0.1104, 0, 0.9939]], trig: { trigger: [-0.01804, -0.00112, 0.358, 0.771, -0.007, 2] } },
+    'TL': { at: [-0.032, -0.008, 0.008], turn: [0.05994, 0.07788, -0.08501, 0.99152], q: [[-0.0233, -0.1167, 0.0027, 0.9929], [0, -0.2192, 0, 0.9757], [0, -0.1133, 0, 0.9936], [0, -0.621, 0, 0.7838], [0, -0.3917, 0, 0.9201], [0, -0.2109, 0, 0.9775], [0.732, 0.0135, -0.6811, -0.0039], [0, -0.5254, 0, 0.8508], [0, -0.2063, 0, 0.9785]], trig: { trigger: [-0.01964, -0.00157, 0.188, 0.779, -0.047, 2] } },
+    '1R': { at: [0.03238, -0.01438, 0.002], turn: [0.16786, -0.04207, 0.03182, 0.9844], q: [[0.0216, 0.0322, 0.0007, 0.9992], [0, 0.0606, 0, 0.9982], [0, 0.1686, 0, 0.9857], [0, 0.7174, 0, 0.6967], [0, 0.3219, 0, 0.9468], [0, 0.2511, 0, 0.9679], [0.8447, 0.1118, 0.421, -0.3111], [0, 0.5011, 0, 0.8654], [0, 0.4787, 0, 0.878]], trig: { trigger: [-0.01076, -0.00239, 0, 0.731, -0.06, 2] } },
+    '1L': { at: [-0.048, -0.01115, 0.02513], turn: [0.21227, 0.00211, -0.31694, 0.92438], q: [[0.0573, -0.2945, -0.0177, 0.9538], [0, -0.6163, 0, 0.7875], [0, -0.3103, 0, 0.9506], [0, -0.3231, 0, 0.9464], [0, -0.6598, 0, 0.7515], [0, -0.18, 0, 0.9837], [0.3363, -0.1034, -0.9118, -0.2115], [0, 0, 0, 1], [0, 0, 0, 1]] },
+    '2R': { at: [0.03981, 0.01707, -0.03034], turn: [0.21819, -0.05281, 0.12519, 0.9664], q: [[-0.0252, -0.0348, 0.0009, 0.9991], [0, 0.0835, 0, 0.9965], [0, 0.043, 0, 0.9991], [0, 0.3846, 0, 0.9231], [0, 0.515, 0, 0.8572], [0, 0.2646, 0, 0.9644], [0.9262, 0.2327, 0.2927, 0.0488], [0, 0.4021, 0, 0.9156], [0, 0.1967, 0, 0.9805]], trig: { trigger: [-0.00813, -0.00243, 0.548, 0.92, -0.033, 2], trigger2: [-0.0124, -0.00328, 0.302, 0.613, -0.011, 2] } },
+    '2L': { at: [-0.0168, -0.01608, 0.00763], turn: [-0.42835, -0.51126, 0.36797, 0.64786], q: [[0.0459, -0.5918, -0.0338, 0.8041], [0, -0.2879, 0, 0.9577], [0, -0.2011, 0, 0.9796], [0, -0.5835, 0, 0.8121], [0, -0.2855, 0, 0.9584], [0, -0.272, 0, 0.9623], [0.7464, 0.0121, -0.6616, 0.0714], [0, -0.3012, 0, 0.9535], [0, -0.2821, 0, 0.9594]] },
+    '3R': { at: [0.03592, 0.00552, -0.01967], turn: [0.17004, -0.06088, -0.01574, 0.98343], q: [[0.0069, 0.094, 0.0007, 0.9955], [0, 0, 0, 1], [0, 0.0919, 0, 0.9958], [0, 0.4061, 0, 0.9138], [0, 0.4393, 0, 0.8983], [0, 0.3635, 0, 0.9316], [0.8473, -0.0278, 0.5218, -0.0949], [0, 0.4417, 0, 0.8972], [0, 0.4979, 0, 0.8673]], trig: { trigger: [-0.00597, -0.00585, 0.131, 0.64, -0.06, 2] } },
+    '3L': { at: [-0.029, 0.007, -0.037], turn: [-0.11165, -0.69706, 0.16455, 0.68888], q: [[-0.056, -0.3582, 0.0215, 0.9317], [0, -0.3983, 0, 0.9172], [0, -0.3382, 0, 0.9411], [0, -0.3788, 0, 0.9255], [0, -0.4675, 0, 0.884], [0, -0.3146, 0, 0.9492], [0.6822, -0.043, -0.6988, 0.2108], [0, -0.5256, 0, 0.8507], [0, -0.3438, 0, 0.939]] },
+    '4R': { at: [0.027, 0.01321, 0.038], turn: [-0.03968, -0.04869, 0.05531, 0.99649], q: [[0.0347, 0.1205, 0.0042, 0.9921], [0, 0.2162, 0, 0.9763], [0, 0.1695, 0, 0.9855], [0, 0.2694, 0, 0.963], [0, 0.548, 0, 0.8364], [0, 0.2774, 0, 0.9607], [0.4336, -0.1147, 0.7124, -0.5398], [0, 0.3747, 0, 0.9271], [0, 0, 0, 1]], trig: { trigger: [-0.025, -0.00256, 0.314, 0.812, -0.029, 0] } },
+    '4L': { at: [-0.03891, -0.04491, 0.006], turn: [-0.25504, -0.23717, 0.16904, 0.92202], q: [[0.0418, -0.7161, -0.043, 0.6955], [0, -0.1691, 0, 0.9856], [0, -0.1301, 0, 0.9915], [0, -0.5293, 0, 0.8484], [0, -0.4203, 0, 0.9074], [0, -0.3518, 0, 0.9361], [0.7011, -0.181, -0.6086, 0.3246], [0, -0.3881, 0, 0.9216], [0, 0, 0, 1]] }
+  };
+  for (const k in HOLDS) { const H = HOLDS[k]; H.turnQ = new THREE.Quaternion().fromArray(H.turn).normalize(); H.Q = H.q.map((a) => new THREE.Quaternion().fromArray(a).normalize()); }
+  const holdOf = (S) => HOLDS[(twin ? 'T' : heldIndex) + S];
+  /* is this hand where it holds the gun? */
+  const homeP = V3(), homeQ = Qn();
+  function isHome(h, H) {
+    if (h.fk || h.fist || h.aloft || h.cross || h.free > 0.001) return false;
+    const m = twin ? TW[h.side === 'L' ? 1 : 0].m : VM.models[heldIndex];
+    if (!m || !anchor(m, h.side === 'L' && !twin ? 'gripL' : 'gripR', homeP)) return false;
+    homeP.add(t2.set(H.at[0], H.at[1], H.at[2]).applyQuaternion(gun.quaternion));
+    homeQ.copy(gun.quaternion).multiply(H.turnQ);
+    return homeP.distanceToSquared(h.p) < (h.home ? 0.000016 : 0.000009) && homeQ.angleTo(h.q) < 0.09;
+  }
 
   /* where one hand key puts the hand right now: position, orientation in camera space */
   function resolve(side, key, m, d, outP, outQ) {
     const rest = side === 'L' ? d.handL : d.handR, name = key[1], off = key[2] || [0, 0, 0], rot = key[3];
     if (name === 'rest') {
       if (!anchor(m, side === 'L' && !twin ? 'gripL' : 'gripR', outP)) outP.set(0, -0.04, side === 'L' ? -0.2 : 0).applyMatrix4(gun.matrixWorld);
+      const H = holdOf(side);
+      if (H) { outP.add(t2.set(H.at[0], H.at[1], H.at[2]).applyQuaternion(gun.quaternion)); outQ.copy(gun.quaternion).multiply(H.turnQ); return; }
       const fit = twin ? null : fitOf(side, heldIndex), off = fit ? fit.at : rest.off, turn = fit ? fit.rot : rest.rot;
       const slide = side === 'R' || twin ? gripSlide(side, m, off, turn) : 0;
       outP.add(t2.set(off[0], off[1], off[2] + slide).applyQuaternion(gun.quaternion));
@@ -1152,6 +1184,8 @@
     /* C15: a firing hand that reaches forward on the grip has the stock beside its forearm: the elbow stays out, clear of it */
     const ahead = h.side === 'R' && !twin && low > 0 ? Math.max(0, -(SLIDE[heldIndex + 'R'] || 0)) / 0.034 * low * (1 - h.free) : 0;
     if (ahead > 0) { sho.x += h.sx * 0.1 * ahead; pole.x += h.sx * 0.5 * ahead; }
+    /* C20: the elbow swings out (and the forearm with it) by as much as the stock needs: see elbowRoom */
+    if (h.room > 0) { sho.x += h.sx * 0.16 * h.room; sho.y -= 0.1 * h.room; pole.x += h.sx * 0.6 * h.room; }
     const A = aimArm && aimArm[h.side];
     if (A && low > 0) {                                       /* a gun held out in aim: shoulders and elbows of its own */
       sho.x += (h.sx * A.sho[0] - sho.x) * low; sho.y += (A.sho[1] - sho.y) * low; sho.z += (A.sho[2] - sho.z) * low;
@@ -1200,6 +1234,21 @@
   const TOL = 0.0032, CAP = 96;
   let shapeNow = null;
   let frameT0 = 0, frameLimit = 0, soft = 0;
+  /* C20: the least swing of the elbow (h.room, 0..3) that keeps the forearm of a hand at home out of the gun */
+  function foreFree(h, tol) {
+    const n = VM.arms.parts['forearm' + h.side].node, b = roomBall;
+    for (const q of PALM[h.side]) if (q.node === n) { ball(q, b, 0); if (blocked(b[0], b[1], b[2], b[3], false, tol)) return false; }
+    return true;
+  }
+  const roomBall = new Float32Array(4);
+  function elbowRoom(h, reach, dt) {
+    const was = h.room || 0;
+    let to = 0;
+    for (to = 0; to < 3; to += 0.3) { h.room = to; placeHand(h, reach); armMatrices(h.side); if (foreFree(h, to >= was ? 0.0028 : 0.001)) break; }
+    h.room = dt > 0 ? was + (to - was) * follow(to > was ? 45 : 16, dt) : to;
+    if (h.room < 0.003) h.room = 0;
+    placeHand(h, reach); armMatrices(h.side);
+  }
   /* past the soft share of a frame, whole searches wait for the next one (the last good answer stays on screen) */
   const late = () => soft > 0 && performance.now() - frameT0 > soft;
   const other = new Float32Array(CAP * 4);
@@ -1607,6 +1656,24 @@
       h.res = h.push = 0; h.valid = h.warm = h.moved = false;
       return;
     }
+    const H = holdOf(S);
+    if (H && isHome(h, H)) {
+      if (S === 'R' && !twin) elbowRoom(h, reach, dt);
+      for (let f = 0; f < 3; f++) {
+        const J = JOINT[S][f];
+        h.turn[f].identity();
+        for (let j = 0; j < 3; j++) { const i = f * 3 + j; h.curl[i] = h.solved[i] = 1; h.want[i].copy(H.Q[i]); if (J[j]) J[j].quaternion.copy(H.Q[i]); }
+        if (dt > 0) limitFinger(h, f, dt); else chainMatrices(J, 0);
+      }
+      h.res = h.push = 0; h.valid = h.warm = h.moved = h.wasRest = false; h.home = true; h.waited = 0;
+      if (h.trigW && !(h.drawn && h.drawn.on)) reachStart(h);
+      keepShown(h);
+      reachTrigger(h, dt);
+      if (!h.trigW && h.blendT > 0.35 && (S === 'R' || twin)) planAhead(h, dt);
+      return;
+    }
+    h.home = false;
+    if (h.room > 0) { h.room = dt > 0 ? Math.max(0, h.room - dt / 0.12) : 0; placeHand(h, reach); }
     /* (still easing back to where the palm belongs counts as moving: the fingers must be fitted where the hand is) */
     const what = changedSince(h, partsKey + (carried ? 1000 : 0));
     /* C11-11: a hand that has just come to rest on the gun looks once, properly, for where each digit lies (starting from
@@ -1976,6 +2043,8 @@
       const body = shapeNow.find((q) => q.name === name);
       if (!body) return null;
       p = TR[id] = { body, at: 0, cost: 1e9, face: {}, z: null, ok: false };
+      const H = HOLDS[(twin ? 'T' : heldIndex) + h.side], t = H && H.trig && H.trig[name];        /* C20: measured with the hold */
+      if (t) { p.z = { y: t[0], z: t[1], le: t[2], f: 0 }; p.al = t[3]; p.ga = t[4]; p.path = t[5]; p.at = WAYSIN.length; p.cost = 0; p.miss = p.deep = 0; p.ok = true; }
     }
     if (ms > 0 && p.at < WAYSIN.length) trigPlan(h, p, ms);
     return p;
@@ -2702,7 +2771,7 @@
       /* trigger discipline, per hand: on the trigger when its shot is due or breaks, and while aimed */
       if (sc) g.disc = sc.name === 'fire' ? 0 : 1;
       else {
-        const want = !name && (g.s ? melee < 0 && climb.w < 0.2 && g8 < 0.2 : true) && (g.cyc < 0.4 || I.ads || ws.ads > 0 || ((I.fire || I.firePressed) && ws.side === g.s));
+        const want = !name && (g.s ? melee < 0 && climb.w < 0.2 && g8 < 0.2 : true);                    /* C20: the finger lives on the trigger; only work on the gun takes it off */
         g.onT = clamp(g.onT + (want ? dt / 0.06 : -dt / 0.16), 0, 1);
         g.disc = 1 - smooth(g.onT);
       }
@@ -3036,7 +3105,7 @@
        back along the frame 0.4 s after the last round */
     if (sc) discipline = sc.name === 'fire' ? 0 : 1;
     else {
-      const want = (!name || (ws.reload && cyc < 0.16)) && melee < 0 && (I.fire || I.firePressed || I.ads || ws.ads > 0 || cyc < 0.4);
+      const want = (!name || (ws.reload && cyc < 0.16)) && melee < 0;                    /* C20: the finger lives on the trigger; only work on the gun takes it off */
       onTrig = clamp(onTrig + (want ? dt / 0.06 : -dt / 0.16), 0, 1);
       discipline = 1 - smooth(onTrig);
     }

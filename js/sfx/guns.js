@@ -397,7 +397,7 @@
   }, 0.04];
   /* the thumb trips the catch; the slide runs forward and slams shut 45 ms later, as it does on screen */
   S.slide_release = [0.24, 0.44, 3, 1.6, (d) => {
-    if (smp(d, 0.044, 'slide_release', 1)) { clack(d, 0, 0.18, 3200, 0.004); return; }      /* the catch, then the slam */
+    if (smp(d, 0.044, 'slide_release', 1, 0.84)) { return; }      /* the catch, then the slam */
     clack(d, 0, 0.3, 3200, 0.004); scrape(d, 0.005, 0.036, 0.45, 3500, 2200); clack(d, 0.044, 1.0, 1650, 0.016);
     tone(d, 0.044, { g: 0.45, f0: 260, f1: 130, tau: 0.018 });
   }, 0.035];
@@ -405,11 +405,11 @@
   S.slide_home = [0.09, 0.36, 4, 1.2, (d) => { if (smp(d, 0, 'slide_home', 1)) return; clack(d, 0, 1.0, 2000, 0.008); noise(d, 0, { g: 0.3, type: 'lp', f0: 1500, tau: 0.008 }); }, 0.04];
   /* the hand has the handle at the back: bolt_pull is the way there, bolt_rack is letting it fly forward */
   S.bolt_pull = [0.24, 0.36, 3, 1.3, (d) => {
-    if (smp(d, 0.132, 'bolt_pull', 1)) return;
+    if (smp(d, 0.132, 'bolt_pull', 1, 0.84)) return;
     clack(d, 0, 0.35, 2100, 0.006); scrape(d, 0.008, 0.12, 0.7, 1100, 2600); clack(d, 0.132, 0.95, 950, 0.016);
   }, 0.04];
   S.bolt_rack = [0.3, 0.44, 3, 1.5, (d) => {
-    if (smp(d, 0.046, 'bolt_rack', 1)) return;
+    if (smp(d, 0.046, 'bolt_rack', 1, 0.84)) return;
     clack(d, 0, 0.3, 2600, 0.004); scrape(d, 0.004, 0.04, 0.55, 2600, 1300); clack(d, 0.046, 1.0, 1200, 0.022);
     tone(d, 0.046, { g: 0.45, f0: 230, f1: 100, sweep: 0.02, tau: 0.028 }); tone(d, 0.05, { g: 0.05, f0: 2750, tau: 0.045 });   /* the spring */
   }, 0.04];
@@ -553,7 +553,7 @@
   }, 0.45];
   /* ---------------- the end of the magazine ---------------- */
   S.slide_lock = [0.22, 0.44, 3, 1.4, (d) => {
-    if (smp(d, 0, 'slide_lock', 1)) return;
+    if (smp(d, 0, 'slide_lock', 1, 0.84)) return;
     clack(d, 0, 1.0, 2500, 0.02); tone(d, 0, { g: 0.25, f0: 3900, tau: 0.035 }); tone(d, 0, { g: 0.3, f0: 290, f1: 160, tau: 0.016 }); clack(d, 0.022, 0.3, 3400, 0.006);
   }, 0.05];
   S.low_ammo = [0.12, 0.17, 3, 0, (d) => {
@@ -578,8 +578,9 @@
   const LEVEL = { swap: 0.5, dry: 1.2 };       /* (audio.js lifts the dry click by 1.78: that puts it 6 dB under a shot) */
   const REC_LEVEL = { pouch: 1.35 };                  /* a recorded rustle sits higher than its stand-in */
 
-  /* shots: `low` cuts the boom below the thump, in dB, [with a recording, synthesized] */
-  const crackShot = (share, dB, low) => (d, rec) => { if (low) shelf(d, 210, low[rec ? 0 : 1]); dense(d, dB); crackle(d, rec ? share : share + 0.03); limit(d, 0.8, 1.25); };
+  /* `low`: the weight below the crack, in dB, [with a recording, synthesized] */
+  /* the big guns: the same, with the push of `u` laid under it before the crack goes on */
+  const heavyShot = (share, dB, low, u) => (d, rec) => { shelf(d, 190, low[rec ? 0 : 1]); dense(d, dB); for (let i = 0; i < d.length; i++) d[i] *= 0.8; umph(d, LEAD, u); crackle(d, rec ? share : share + 0.03); limit(d, 0.9, 1.4); };
   const body = (share, hits) => (d) => knock(d, hits, share);
   /* one bright, dry click of steel at t: a spike, a millisecond of 3 kHz and up, and a very short ring */
   function tick(d, t, g, f) {
@@ -594,44 +595,59 @@
      hits: [seconds, strength, knock Hz, seconds of the tick when it differs] */
   const crispBody = (share, hits, g) => (d) => {
     knock(d, hits, share);
-    shelf(d, 330, -5, true);
+    shelf(d, 330, -2, true);
     const pk = peakOf(d);
-    for (const h of hits) tick(d, h[3] === undefined ? h[0] : h[3], pk * h[1] * g, rnd(3900, 4500));
+    for (const h of hits) tick(d, h[3] === undefined ? h[0] : h[3], pk * h[1] * g * 0.6, rnd(2300, 2800));
   };
-  /* racking, on every gun: click ... click. The slide and scrape between two strikes are turned down, the thud under them is
-     thinned, and each strike gets a hard bright click of its own. clicks: [seconds, strength, Hz] */
-  const racked = (share, knocks, clicks) => (d) => {
-    knock(d, knocks, share);
-    shelf(d, 240, -7); shelf(d, 350, -5, true);
-    let e = 0.3;
-    const fall = Math.exp(-1 / (0.011 * SR));
+  /* heavy steel stopping against heavy steel at t: a blunt contact, the dull unrelated notes of a thick block (gone in a hundredth
+     of a second, so it never rings like a small tin part), and the weight of it in the hand under 200 Hz. f: the block's lowest note */
+  function clunk(d, t, g, f) {
+    const k = rnd(0.95, 1.05);
+    noise(d, t, { g: g * 1.15, f0: 2500, f1: 1500, q: 0.6, att: 0.00006, tau: 0.0032, dur: 0.02, drive: 2 });
+    noise(d, t, { g: g * 0.85, f0: f * 2.2, f1: f * 1.4, q: 0.7, att: 0.0002, tau: 0.007, dur: 0.045, drive: 2 });
+    [[1, 0.42, 0.013], [1.83, 0.3, 0.01], [2.71, 0.26, 0.008], [4.1, 0.17, 0.006]].forEach((m) => tone(d, t, { g: g * m[1], f0: f * m[0] * k * 1.04, f1: f * m[0] * k, sweep: 0.004, att: 0.0003, tau: m[2] }));
+    tone(d, t, { g: g * 0.4, f0: 190 * k, f1: 96 * k, sweep: 0.012, att: 0.0008, tau: 0.016, drive: 1.6 });
+    noise(d, t, { g: g * 0.4, type: 'lp', f0: 420, tau: 0.009 });
+  }
+  /* racking, on every gun: clunk ... clunk. The recording carries it; the slide between two strikes is turned down so they stand
+     apart, and each strike gets the weight of the part. hits: [seconds, strength, the block's lowest note in Hz] */
+  const racked = (share, hits) => (d) => {
+    shelf(d, 5200, -3, true);
+    let e = 0.42;
+    const fall = Math.exp(-1 / (0.02 * SR));
     for (let i = 0; i < d.length; i++) {
       const t = i / SR;
-      for (const c of clicks) if (t >= c[0] - 0.0015 && t < c[0] + 0.007) e = 1;
-      d[i] *= e * 0.7; e = 0.3 + (e - 0.3) * fall;
+      for (const c of hits) if (t >= c[0] - 0.0015 && t < c[0] + 0.012) e = 1;
+      d[i] *= e; e = 0.42 + (e - 0.42) * fall;
     }
-    const pk = peakOf(d) / 0.7, k = rnd(0.96, 1.04);
-    for (const c of clicks) tick(d, c[0], pk * c[1] * 2, c[2] * k);
-    limit(d, pk, pk * 1.9);
+    const pk = peakOf(d);
+    for (let i = 0; i < d.length; i++) d[i] *= 0.8;
+    for (const c of hits) clunk(d, c[0], pk * c[1] * share, c[2]);
+    limit(d, pk, pk * 1.6);
   };
+  /* the weight of a shot. A note that drops through the chest (driven, so its overtones carry it on speakers with no real bass),
+     and a short push of dark air with it. */
+  function umph(d, t, o) {
+    tone(d, t, { g: o.g, f0: o.f0, f1: o.f1, sweep: o.sw || 0.02, att: 0.0018, tau: o.tau, drive: 2.6 });
+    noise(d, t, { g: o.g * 0.7, f0: 420, f1: 230, q: 0.7, att: 0.0008, tau: o.tau * 0.55, drive: 2.5 });
+  }
   /* a crisp shot, from the recorded report outwards: the box taken out of it, its tail cut short, then a clean low punch, the
      action at work, and last the crack: a pressure spike a tenth of a millisecond wide with 3 to 8 kHz behind it. */
   const crisp = (o) => (d) => {
     const n = d.length, at = Math.round(SNAP * SR);
-    shelf(d, 60, 'hp'); shelf(d, 350, o.mud, true);
+    shelf(d, 45, 'hp'); shelf(d, 350, o.mud, true); shelf(d, 190, o.low);
     dense(d, o.dens);
-    shelf(d, 330, -4, true);
-    for (let i = 0; i < n; i++) d[i] *= i < at ? 0 : 0.84;         /* room for the crack to be the first and highest thing heard */
+    for (let i = 0; i < n; i++) d[i] *= i < at ? 0 : 0.8;         /* room for the crack to be the first and highest thing heard */
     const hold = at + Math.round(0.012 * SR), tau = o.tail * SR;
     for (let i = hold; i < n; i++) d[i] *= Math.exp(-(i - hold) / tau);
-    tone(d, SNAP + 0.0015, { g: o.punch, f0: o.th0, f1: o.th1, sweep: 0.012, att: 0.003, tau: o.thT, drive: 1.3 });
+    umph(d, SNAP + 0.001, { g: o.punch, f0: o.th0, f1: o.th1, tau: o.thT, sw: o.sw });
     o.act(d);
     const k = 1.3 * o.crack * rnd(0.92, 1.05), w = 0.00011 * SR;
     for (let i = 0; i < w * 14; i++) { const u = i / w; d[at + i] += k * (Math.exp(-u * 0.9) * 1.25 - Math.exp(-u * 0.28) * 0.35); }
     noise(d, SNAP, { g: k * 0.6, f0: 5200 * o.ring, f1: 4200 * o.ring, q: 0.7, att: 0.00005, tau: 0.0024, dur: 0.014 });
     noise(d, SNAP, { g: k * 0.28, type: 'hp', f0: 6500, att: 0.00005, tau: 0.0045, dur: 0.024 });
     crackle(d, o.bright, true);
-    limit(d, 0.9, 1.35);
+    limit(d, 0.95, 1.45);
   };
   /* the Rivet's slide hitting its stop, recorded, and the case spinning away (slide_home, a voice of its own, follows) */
   function rivetSlide(r) {
@@ -659,40 +675,41 @@
     for (let i = 0; i < d.length; i++) d[i] += y[i] * (i < q ? 1 : Math.exp(-(i - q) / (0.006 * SR)));
   }
   const FINISH = {
-    fire_pistol: crisp({ mud: -7, dens: -15, punch: 0.45, th0: 230, th1: 112, thT: 0.024, crack: 0.95, ring: 1, bright: 0.56, tail: 0.062, act: rivetSlide(1) }),
-    'fire_pistol:akimbo0': crisp({ mud: -7, dens: -15, punch: 0.48, th0: 212, th1: 102, thT: 0.026, crack: 0.92, ring: 0.92, bright: 0.54, tail: 0.055, act: rivetSlide(0.93) }),
-    'fire_pistol:akimbo1': crisp({ mud: -7, dens: -15, punch: 0.41, th0: 256, th1: 126, thT: 0.022, crack: 0.98, ring: 1.12, bright: 0.58, tail: 0.055, act: rivetSlide(1.1) }),
-    fire_smg: crisp({ mud: -8, dens: -16, punch: 0.38, th0: 240, th1: 128, thT: 0.014, crack: 1.0, ring: 1.2, bright: 0.56, tail: 0.018, act: sawBolt }),
-    fire_shotgun: crackShot(0.18, -10.5, [-1, -9]), fire_rail: crackShot(0.22, -10, [0, -5]),
-    fire_launcher: crackShot(0.12, -8, [-11, -11]),
+    fire_pistol: crisp({ mud: -2, low: 2.5, dens: -12, punch: 0.56, th0: 210, th1: 68, thT: 0.058, sw: 0.022, crack: 1.0, ring: 0.8, bright: 0.34, tail: 0.1, act: rivetSlide(0.9) }),
+    'fire_pistol:akimbo0': crisp({ mud: -2, low: 2.5, dens: -12, punch: 0.56, th0: 196, th1: 64, thT: 0.05, sw: 0.02, crack: 0.98, ring: 0.76, bright: 0.34, tail: 0.085, act: rivetSlide(0.86) }),
+    'fire_pistol:akimbo1': crisp({ mud: -2, low: 2.5, dens: -12, punch: 0.52, th0: 222, th1: 74, thT: 0.046, sw: 0.02, crack: 1.02, ring: 0.88, bright: 0.36, tail: 0.085, act: rivetSlide(0.96) }),
+    fire_smg: crisp({ mud: -3, low: 2, dens: -13, punch: 0.56, th0: 205, th1: 82, thT: 0.026, sw: 0.013, crack: 1.0, ring: 0.95, bright: 0.38, tail: 0.028, act: sawBolt }),
+    fire_shotgun: heavyShot(0.13, -9.5, [2, 0], { g: 0.6, f0: 150, f1: 44, tau: 0.15, sw: 0.045 }),
+    fire_rail: heavyShot(0.18, -9.5, [2, 0], { g: 0.52, f0: 165, f1: 46, tau: 0.13, sw: 0.04 }),
+    fire_launcher: heavyShot(0.1, -8, [-4, -4], { g: 0.6, f0: 150, f1: 42, tau: 0.16, sw: 0.045 }),
     dry: crispBody(0.14, [[0.019, 1, 820, 0.004]], 0.5),
     mag_catch: crispBody(0.15, [[0.017, 1, 900, 0.012]], 0.4),
     mag_out: crispBody(0.2, [[0.004, 0.9, 560], [0.092, 0.6, 420]], 0.45),
     mag_guide: body(0.2, [[0.03, 1, 640]]),
     mag_in: crispBody(0.26, [[0.008, 1, 360], [0.034, 0.4, 800]], 0.5),
-    slide_home: crispBody(0.18, [[0.002, 1, 660, 0.004]], 0.55),
+    slide_home: racked(0.7, [[0.004, 1, 480]]),
     'mag_out:smg': crispBody(0.2, [[0.004, 0.9, 480], [0.1, 0.6, 380]], 0.45),
     'mag_in:smg': crispBody(0.26, [[0.008, 1, 340], [0.048, 0.4, 740]], 0.5),
     'mag_out:rail': body(0.25, [[0.004, 1, 420]]),
     'mag_in:rail': body(0.3, [[0.008, 1, 360]]),
     /* the racks: the catch or the back stop, then the slam home and the lock */
-    slide_release: racked(0.14, [[0.044, 1, 640]], [[0.001, 0.6, 4300], [0.044, 1, 3400]]),
-    slide_lock: racked(0.12, [[0.004, 1, 760]], [[0.004, 1, 3900]]),
-    slide_rack: racked(0.14, [[0.078, 0.7, 700], [0.207, 1, 560]], [[0.078, 0.85, 4100], [0.207, 1, 3300]]),
-    bolt_pull: racked(0.14, [[0.132, 1, 560]], [[0.132, 1, 3700]]),
-    bolt_rack: racked(0.16, [[0.046, 1, 500]], [[0.046, 1, 2900], [0.086, 0.6, 4400]]),
-    'bolt_pull:rail': racked(0.16, [[0.132, 1, 460]], [[0.132, 1, 3100]]),
-    'bolt_rack:rail': racked(0.18, [[0.046, 1, 400]], [[0.046, 1, 2500], [0.092, 0.55, 3800]]),
-    lever: racked(0.16, [[0.034, 1, 700]], [[0.034, 1, 3600]]),
-    break_open: racked(0.18, [[0.167, 1, 420]], [[0.001, 0.6, 3700], [0.167, 1, 2700]]),
-    break_close: racked(0.2, [[0.004, 1, 480]], [[0.004, 1, 2800], [0.052, 0.65, 4000]]),
-    'break_open:launcher': racked(0.2, [[0.115, 1, 380]], [[0.001, 0.65, 3000], [0.115, 1, 2300]]),
-    'break_close:launcher': racked(0.22, [[0.004, 1, 390]], [[0.004, 1, 2300], [0.095, 0.7, 3300]]),
+    slide_release: racked(1, [[0.001, 0.25, 900], [0.044, 1, 430]]),
+    slide_lock: racked(0.9, [[0.004, 1, 520]]),
+    slide_rack: racked(1, [[0.078, 0.75, 520], [0.207, 1, 400]]),
+    bolt_pull: racked(1, [[0.132, 1, 400]]),
+    bolt_rack: racked(1.1, [[0.046, 1, 340], [0.086, 0.35, 620]]),
+    'bolt_pull:rail': racked(1.1, [[0.132, 1, 320]]),
+    'bolt_rack:rail': racked(1.2, [[0.046, 1, 270], [0.092, 0.4, 520]]),
+    lever: racked(0.8, [[0.034, 1, 560]]),
+    break_open: racked(1, [[0.001, 0.3, 700], [0.167, 1, 320]]),
+    break_close: racked(1.2, [[0.004, 1, 290], [0.052, 0.35, 560]]),
+    'break_open:launcher': racked(1.1, [[0.001, 0.4, 560], [0.115, 1, 270]]),
+    'break_close:launcher': racked(1.25, [[0.004, 1, 240], [0.095, 0.45, 460]]),
     shell_eject: body(0.3, [[0.004, 1, 480]]),
     shell_slide: body(0.2, [[0.03, 1, 560]]),
     shell_in: body(0.34, [[0.005, 1, 400]]),
     rocket_slide: body(0.25, [[0.02, 0.6, 340]]),
-    rocket_load: racked(0.26, [[0.11, 1, 360]], [[0.11, 0.8, 2600]])
+    rocket_load: racked(1.1, [[0.11, 1, 260]])
   };
   const SHOT = 1;                                    /* audio.js has a gun bus that keeps transients: no extra push */
 
