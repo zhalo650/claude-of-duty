@@ -893,7 +893,9 @@
     smg: [[1.16, 'mag_catch', 0.8], [1.2, 'mag_out', 0.6], [1.74, 'mag_guide', 0.7], [1.84, 'mag_in', 0.7], [2.2, 'regrip', 0.8]],
     shotgun: [[1.22, 'lever', 1], [1.45, 'break_open', 0.7], [2.12, 'break_close', 0.75], [2.34, 'regrip', 0.8]],
     rail: [[1.42, 'bolt_pull', 0.75], [1.86, 'bolt_rack', 0.7], [2.34, 'mag_in', 0.45]],
-    launcher: [[1.44, 'lever', 1], [1.8, 'break_close', 0.55], [2.34, 'regrip', 0.8]]
+    launcher: [[1.44, 'lever', 1], [1.8, 'break_close', 0.55], [2.34, 'regrip', 0.8]],
+    /* the pair: [.., .., .., hand (0 right, 1 left)] */
+    twin: [[1.02, 'regrip', 0.9, 0], [1.3, 'bolt_pull', 0.75, 1], [1.6, 'slide_home', 1, 1], [1.82, 'mag_catch', 0.9, 0], [1.88, 'mag_guide', 0.7, 0], [2.1, 'mag_in', 0.8, 0], [2.8, 'regrip', 0.9, 1]]
   };
   let rows = [], cued = [], looking = [];
   function drop(list) { callOff(list); list.length = 0; }
@@ -940,9 +942,10 @@
   SS.on('inspect', (w) => {
     drop(looking);
     const g = G();
-    if (!w || !LOOK[w.id] || (g && g.ws && g.ws.akimbo && w.id === 'pistol')) return;
+    const pair = !!(w && g && g.ws && g.ws.akimbo && w.id === 'pistol'), look = w && LOOK[pair ? 'twin' : w.id];
+    if (!look) return;
     const rate = (SS.bal && SS.bal('inspectRate', 0.78)) || 1;      /* the look-over's clock (weapons.js) runs this fast */
-    for (const row of LOOK[w.id]) for (const x of soon(row[1], row[0] / rate, row[2])) looking.push(x);
+    for (const row of look) for (const x of soon(row[1], row[0] / rate, row[2], 0, pair ? panOf(row[3]) : 0)) looking.push(x);
   });
   SS.on('melee', () => drop(looking));
   SS.on('ads', () => drop(looking));

@@ -1094,6 +1094,7 @@
     h.pa = poseOf(side, A, d); h.pb = poseOf(side, B, d); h.k = u;
     h.free = (A[1] === 'rest' ? 0 : 1) * (1 - u) + (B[1] === 'rest' ? 0 : 1) * u;
     /* the pair: this hand works on the OTHER gun ('part:x...'), or is on its way between two such keys */
+    h.onRing = A[1] === 'spin' && B[1] === 'spin';
     h.cross = twin && (onOther(A) || onOther(B)) && A[1] !== 'rest' && B[1] !== 'rest';
   }
   /* A palm that is up and a palm that is down are half a turn apart, where "the short way" flips from frame to frame:
@@ -2446,7 +2447,7 @@
   const XAXIS = new THREE.Vector3(1, 0, 0), tP = V3(), tE = V3(), whipA = V3(), whipB = V3();
   let drawT = 9;                                     /* seconds since the pair began to come up */
   let twinLast = 1;                                  /* which gun fired last (its muzzle smokes) */
-  const twinCache = {};
+  const twinCache = {}; const linkP = V3();
   function twinAnim(name) {
     const D = defOf(0).twin, build = D && D.anims && D.anims[name];
     if (!build) return null;
@@ -2550,6 +2551,7 @@
     const hx = D.hip[0] * Math.min(1, asp / 1.3);
     if (changed) { fixT = sc ? 9 : 0; lastT = 0; }
     const restK = fixT < 1 ? (1 + 15 * fixT) * Math.exp(-15 * fixT) : 0;
+    const link = anim && anim.link ? num(anim.link, t) : 0;                    /* 0..1: the two guns touch: they share one sway */
     for (const g of TW) {
       const sg = g.sg, ph = g.s * 1.9;
       let x = sg * (hx + (D.aimAt[0] - hx) * ads), y = D.hip[1] + (D.aimAt[1] - D.hip[1]) * ads, z = D.hip[2] + (D.aimAt[2] - D.hip[2]) * ads;
@@ -2604,6 +2606,11 @@
         const mw = climb.w * give, aside = smooth(Math.max(w8.melee * 0.8, w8.grapple * 0.35 * free));
         x -= 0.012 * mw; y -= (0.008 + 0.012 * Math.sin(Math.PI * climb.k)) * mw; rz += 0.52 * mw; rx += 0.05 * mw; ry += 0.06 * mw;
         x += 0.05 * aside; y -= 0.04 * aside; rz -= 0.28 * aside; ry -= 0.12 * w8.melee;
+      }
+      if (link > 0) {
+        const kx = x - sg * hx, ky = y - D.hip[1], kz = z - D.hip[2];
+        if (!g.s) linkP.set(kx, ky, kz); else { x += (linkP.x - kx) * link; y += (linkP.y - ky) * link; z += (linkP.z - kz) * link; }
+        rx += (D.hipRot[0] - rx) * link; ry += (sg * D.hipRot[1] - ry) * link; rz += (sg * D.hipRot[2] - rz) * link;
       }
       /* the scripted offset, with a short blend whenever the animation changes */
       gOff.set(0, 0, 0); gRot.set(0, 0, 0);
@@ -2691,7 +2698,7 @@
       }
       h.r0.copy(rel); h.rq0.copy(relQ); h.fresh = !!sc;
       h.wasQ.copy(h.q); h.seenQ = !sc;
-      h.snug = !anim && !h.free; h.fist = false; h.aloft = false;
+      h.snug = !anim && !h.free; h.fist = false; h.aloft = h.onRing;               /* a gun that turns on the finger: the hand is as written */
       /* trigger discipline, per hand: on the trigger when its shot is due or breaks, and while aimed */
       if (sc) g.disc = sc.name === 'fire' ? 0 : 1;
       else {
