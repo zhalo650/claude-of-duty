@@ -2,7 +2,7 @@
 /* First-person animation data for the Buzzsaw SMG (format: see js/vm/pistol.js).
    The support hand lives on the angled foregrip ('rest' on gripL: see POST below), the firing hand never leaves the pistol grip
    (index straight along the frame while the gun is being handled). Reload: the gun is canted so the magazine well
-   faces the left hand, which strips the old magazine, brings a new one up from below, seats it with a push and, if
+   faces the left hand, which strips the old magazine, brings a new one up from below, bumps it home in the same shut grip and, if
    the gun ran dry, hooks the left-side charging handle (anchor 'charge'). Look-over: left side, magazine check, ejection port side. */
 (function () {
   const SS = window.SS, R = [0, 0, 0];
@@ -16,16 +16,13 @@
      magazine), so the grip is worked out for the value v the magazine has at that key: MAG_AT(v) is where the moving part
      stands (the same numbers as `move` and `rot` in js/guns/smg.js). d: how far from the grip, in the hand's own frame. */
   const GRIP_ROT = [0.42, -0.3, 0.05], GRIP_ON = [0, -0.086, -0.007], GRIP_SEAT = [0.0265, 0, -0.018];
-  const MOVE = [0, -0.27, -0.02], TURN = 0.2, HOME = [0, 0, -0.099], BASE = [0, -0.199, -0.019], UNDER = [0, -0.022, 0.008];
+  const MOVE = [0, -0.34, -0.02], TURN = 0.2, HOME = [0, 0, -0.099], BASE = [0, -0.199, -0.019], UNDER = [0, -0.022, 0.008];
   const magPoint = (v, p) => V(p).applyQuaternion(E3([TURN * v, 0, 0])).add(V(HOME)).addScaledVector(V(MOVE), v);
   const onMag = (t, v, pose, d) => {
     const q = E3([TURN * v, 0, 0]).multiply(E3(GRIP_ROT)), e = new THREE.Euler().setFromQuaternion(q, 'YXZ');
     const palm = magPoint(v, GRIP_ON).sub(V(GRIP_SEAT).applyQuaternion(q)); if (d) palm.add(V(d).applyQuaternion(q));
     return [t, 'mag', palm.sub(magPoint(v, BASE)).sub(V(UNDER)).toArray(), [e.x, e.y, e.z], pose];
   };
-  const UP = [0.1, -0.5, 1.2];                 /* left hand: palm up under the magazine's base plate */
-  const under = (x, y, z, fwd) => { const q = V([0, 0, -(fwd === undefined ? 0.024 : fwd)]).applyQuaternion(E3(UP)); return [x + q.x, y + q.y, z + q.z]; };   /* the plate on the middle of the palm, not on the fingers */
-
   /* THE RACK. The gun stays up in the picture, rolled so its left face and the knob look at the eye. The left hand comes up
      from the magazine with a straight wrist (HOOK is the hand turned to carry on the line of its own forearm). Index and middle
      finger reach past the knob and bend across its front (HOOK_SEAT is the crook they make, hand space), the thumb closes
@@ -36,7 +33,7 @@
     const palm = palmAt(KNOB, HOOK, HOOK_SEAT); if (d) palm.add(V(d));
     return [t, 'part:bolt', palm.sub(V(BOLT_AT)).toArray(), HOOK, pose];
   };
-  const CANT_P = [0.008, 0.015, -0.108], CANT_Q = [0.24, 0.2, -0.92];     /* canted: the well looks down and left */
+  const CANT_P = [0.0, 0.03, -0.108], CANT_Q = [0.42, 0.22, -0.85];     /* canted: the well looks down and left */
   const CHG_P = [-0.01, 0.03, 0], CHG_Q = [0.06, 0.08, -0.42];              /* charging: held up, rolled a third of the way back from the cant */
   /* THE FORE-GRIP HOLD. The grip is a post angled forward (CANT) and out to the left (ROLL), the same two numbers as in
      js/guns/smg.js. THE WRIST DECIDES THE HOLD: the hand carries on the line of its own forearm. Palm on the post's left
@@ -58,14 +55,18 @@
   const plus = (a, x, y, z) => [a[0] + x, a[1] + y, a[2] + z];
   const AWAY = plus(POST.off, -0.07, -0.07, 0.03);      /* from gripL: off the post, down and to the left */
   const FREE = onPost(0.4, 0.3).rot;                    /* and turned to carry on the line of its forearm */
+  /* the open hand beside the post, straight out along its own back, about to close on it */
+  const nearPost = (t) => [t, 'gripL', V(POST.off).add(V([-0.034, 0, 0.006]).applyQuaternion(E3(POST.rot))).toArray(), POST.rot, 'buzz-open'];
   const firing = (d) => [[0, 'rest'], [0.14, 'rest', R, R, 'grip'], [d - 0.16, 'rest', R, R, 'grip'], [d, 'rest']];
 
   /* ---------- this gun's own finger poses, taught to the arms model through its public pose() ----------
      base: one of the arms' poses; i, m: curls in radians (index; the other three); td: direction of the thumb's first bone,
      tc: way its tip bends (both [toward the palm side, toward the thumb side, forward]); tj: curl of its two outer joints. */
   const POSES = {
-    'buzz-mag': { base: 'hold', i: [1.25, 1.15, 0.75], m: [1.25, 1.15, 0.75], td: [1.2, 0.2, 0.3], tc: [0, 0.2, 1], tj: [0.7, 0.7] },
-    'buzz-push': { base: 'flat', i: [0.22, 0.34, 0.2], m: [0.26, 0.38, 0.24], td: [0.15, 0.5, 0.85], tc: [1, -0.4, 0], tj: [0.15, 0.12] },
+    'buzz-mag': { base: 'hold', i: [1.3, 1.25, 0.8], m: [1.3, 1.25, 0.8], td: [1.2, 0.1, 0.2], tc: [0, 0.1, 1], tj: [0.95, 0.95] },
+    'buzz-open': { base: 'relax', i: [0.2, 0.35, 0.2], m: [0.2, 0.35, 0.2], td: [0.7, 0.35, 0.65], tc: [1, -0.4, 0], tj: [0.2, 0.2] },
+    'buzz-loose': { base: 'relax', i: [0.75, 0.95, 0.5], m: [0.85, 1.05, 0.6], td: [0.9, 0.1, 0.6], tc: [1, -0.6, 0], tj: [0.5, 0.5] },
+    'buzz-easy': { base: 'hold', i: [1.2, 1.4, 0.7], m: [1.2, 1.4, 0.7], td: [1.1, -0.1, 0.9], tc: [0.2, -0.5, 0.6], tj: [0.5, 0.6] },
     'buzz-hook': { base: 'pinch', i: [0.1, 1.45, 0.5], m: [0.1, 1.45, 0.5], td: [0.1, 0.2, 0.9], tc: [1, -1, 0], tj: [0.6, 0.5] },
     'buzz-reach': { base: 'pinch', i: [0.05, 0.75, 0.3], m: [0.05, 0.75, 0.3], td: [0.1, 0.4, 0.85], tc: [1, -1, 0], tj: [0.4, 0.4] }
   };
@@ -98,49 +99,69 @@
     return true;
   }
 
-  /* THE TRIP OF THE MAGAZINE. The hand comes back from the post, closes round the magazine, draws it straight down the well and
-     on out of the picture (FAR), and comes back the same way with a full one in the same grip. The old one falls while both are
-     out of sight. Then the hand slides down to the base plate and the palm drives it home on the rules' own magIn. */
-  const FAR = 1.2;                             /* (past 1.2 the view slows a magazine down) */
+  /* THE TRIP OF THE MAGAZINE. One shut grip from the pull to the seat. The hand comes back from the post, closes round the magazine,
+     draws it down the well and holds it in the picture for a moment, then dips it out of the picture and is back at once with a
+     full one (the gun dips too, so the old one falls while both are out of sight). The full one is lined up under the well,
+     slid in, and bumped home on the rules' own magIn by the same shut hand, which stays on it a moment before it lets go. */
+  const FAR = 0.95;                            /* the bottom of the dip */
+  /* An upgraded gun reloads faster: the whole trip is written for Mk I and its clock is run faster (offsets in plain seconds put the
+     keys out of order from Mk III on). */
   function reload(r, empty) {
+    const k = r.dur / (empty ? 2.15 : 1.7);
+    const a = trip({ dur: r.dur / k, magOut: r.magOut / k, magIn: r.magIn / k, rack: r.rack / k }, empty);
+    const keys = [a.gun, a.L, a.R, a.ev];
+    for (const n in a.parts) keys.push(a.parts[n]);
+    for (const list of keys) for (const q of list) q[0] *= k;
+    a.dur = r.dur;
+    return a;
+  }
+  function trip(r, empty) {
     learn();
     const d = r.dur, mo = r.magOut, mi = r.magIn, rk = r.rack;
     const P = CANT_P, Q = CANT_Q;
     const gun = [[0, R, R], [mo * 0.5, [0.01, 0.022, -0.06], [0.14, 0.12, -0.62]], [mo - 0.03, P, Q],
       [mo + 0.07, plus(P, 0.006, -0.018, 0.008), plus(Q, -0.07, 0, -0.06)],       /* the magazine is yanked out */
-      [mo + 0.24, plus(P, 0, 0.004, 0), plus(Q, 0.02, -0.03, 0.08)],
-      [mi - 0.28, plus(P, -0.006, 0, -0.004), plus(Q, 0.04, -0.06, -0.07)],       /* tips toward the incoming hand */
+      [mo + 0.15, plus(P, 0.004, 0.006, 0.004), plus(Q, -0.02, 0, -0.03)],
+      [mo + 0.28, plus(P, -0.004, -0.028, 0), plus(Q, -0.05, 0.02, 0.11)],        /* dips with the hand as it goes for the full one */
+      [mo + 0.42, plus(P, 0, 0.008, -0.002), plus(Q, 0.02, -0.02, -0.02)],
+      [mi - 0.25, plus(P, -0.006, 0.002, -0.004), plus(Q, 0.04, -0.06, -0.07)],       /* tips toward the incoming hand */
       [mi - 0.07, P, Q],
       [mi + 0.04, plus(P, 0.004, 0.028, -0.004), plus(Q, 0.11, 0.02, 0.07)],      /* seated with a push */
       [mi + 0.17, plus(P, 0, -0.007, 0), plus(Q, -0.02, 0, -0.01)]];
-    const G = 'buzz-mag', gone = mo + 0.27, back = mi - 0.45;
+    const G = 'buzz-mag', gone = mo + 0.275;
+    const TRIP = [[mo + 0.03, 0.12], [mo + 0.09, 0.27], [mo + 0.15, 0.46], [mo + 0.21, 0.72], [gone, FAR], [mo + 0.34, 0.72], [mo + 0.4, 0.47],
+      [mi - 0.25, 0.21], [mi - 0.17, 0.15], [mi - 0.075, 0.075], [mi - 0.045, 0.07]];
     const L = [[0, 'rest'], onMag(mo - 0.13, 0, 'relax', [-0.03, 0, 0.01]), onMag(mo - 0.03, 0, G),
-      onMag(mo + 0.12, 0.55, G), onMag(gone, FAR, G), onMag(back, FAR, G), onMag(mi - 0.31, 0.48, G), onMag(mi - 0.23, 0.2, G),
-      [mi - 0.17, 'mag', [-0.05, 0.1, 0.012], [0.42, -0.4, 0.3], 'buzz-push'], [mi - 0.11, 'mag', [-0.055, 0.03, 0.012], [0.35, -0.6, 0.65], 'relax'], [mi - 0.05, 'mag', under(-0.006, -0.012, 0), UP, 'buzz-push'],                                                         /* slides under the base */
-      [mi + 0.01, 'mag', under(0, -0.001, 0), UP, 'buzz-push'], [mi + 0.09, 'mag', under(-0.008, -0.034, 0.004), UP, 'buzz-push']];     /* and drives it home */
+      ...TRIP.map((q) => onMag(q[0], q[1], G)),
+      onMag(mi, 0, G), onMag(mi + 0.07, 0, G),                                      /* the same shut fist bumps it home and stays on it */
+      onMag(mi + 0.15, 0, 'buzz-easy', [-0.03, 0, 0.012])];
     const a = {
       dur: d, gun, L, R: firing(d),
-      parts: { mag: [[0, 0], [mo - 0.03, 0], [mo + 0.12, 0.55], [gone, FAR], [back, FAR], [mi - 0.31, 0.48], [mi - 0.23, 0.2], [mi - 0.06, 0.17], [mi, 0]] },
+      parts: { mag: [[0, 0], [mo - 0.03, 0], ...TRIP, [mi, 0]] },
       ev: [[gone + 0.02, 'drop', 'mag']]
     };
     if (!empty) {
-      gun.push([mi + 0.34, [0.012, 0.01, -0.055], [0.1, 0.1, -0.5]], [d - 0.09, [0.004, -0.009, 0.006], [0.035, -0.02, 0.05]], [d, R, R]);
-      L.push([mi + 0.27, 'gripL', AWAY, FREE, 'relax'], [mi + 0.44, 'rest'], [d, 'rest']);
+      gun.push([mi + 0.32, [0.012, 0.012, -0.05], [0.12, 0.1, -0.42]], [d - 0.09, [0.004, -0.009, 0.006], [0.035, -0.02, 0.05]], [d, R, R]);
+      L.push([mi + 0.25, 'gripL', plus(POST.off, -0.05, -0.06, 0.06), HOOK, 'buzz-easy'], nearPost(mi + 0.41), [mi + 0.49, 'rest'], [d, 'rest']);
     } else {
       const P2 = CHG_P, Q2 = CHG_Q;
       gun.push([rk - 0.24, P2, Q2], [rk - 0.14, plus(P2, 0, 0.002, -0.004), plus(Q2, 0.01, 0.02, -0.02)],
         [rk - 0.02, plus(P2, 0.002, -0.004, 0.022), plus(Q2, -0.03, 0.03, -0.05)],   /* the pull comes back through the wrists */
         [rk + 0.08, plus(P2, 0, -0.006, -0.016), plus(Q2, 0.09, -0.02, 0.05)],       /* the bolt slams home */
-        [rk + 0.2, P2, plus(Q2, 0, 0.02, 0)], [d - 0.07, [0.004, -0.01, 0.007], [0.035, -0.02, 0.055]], [d, R, R]);
+        [rk + 0.22, [-0.003, 0.012, 0.002], [0.05, 0.04, -0.2]], [d - 0.07, [0.004, -0.01, 0.007], [0.035, -0.02, 0.055]], [d, R, R]);
       L.push(onKnob(rk - 0.27, 'buzz-reach', [-0.03, -0.01, 0]), onKnob(rk - 0.17, 'buzz-hook'), onKnob(rk, 'buzz-hook'),
-        [rk + 0.09, 'charge', [-0.09, -0.05, 0.09], HOOK, 'buzz-reach'], [d - 0.05, 'rest'], [d, 'rest']);
+        [rk + 0.075, 'charge', [-0.065, -0.045, 0.045], HOOK, 'buzz-reach'], nearPost(rk + 0.33), [d - 0.06, 'rest'], [d, 'rest']);
       a.parts.bolt = [[0, 0], [rk - 0.16, 0], [rk - 0.03, 1], [rk, 1], [rk + 0.045, 0]];
     }
     return a;
   }
 
   SS.vm.define('smg', {
-    hip: [0.14, -0.12, -0.38], aim: 0.34, handL: POST, poseL: 'fist', action: 'bolt',
+    hip: [0.14, -0.12, -0.38], aim: 0.34, handL: POST, poseL: 'fist',
+    /* the firing hand 16 mm lower than the default: the three lower fingers are one block, and at the default height the ring finger
+       lay on the trigger guard's bar, which held all three 35 mm off the front of the grip (js/guns/smg.js: the bar is higher too) */
+    handR: { off: [0.018, -0.016, 0.004], rot: [0.12, 0, 0] },
+    action: 'bolt',
     /* aimed: the support forearm leaves toward the lower left corner instead of standing in front of its own fingers */
     aimArm: { L: { sho: [0.5, -0.5, 0], pole: [1, -0.4, 0] } }, casing: true, flash: 0.14, smoke: 1.3, kick: { z: 0.5, pitch: 1.45, roll: 1.25 },
     anims: {
@@ -154,12 +175,12 @@
           [1.7, [-0.06, 0.08, -0.07], [0.22, 0.2, -0.9]], [1.86, [-0.056, 0.098, -0.07], [0.32, 0.22, -0.8]],
           [2.14, [-0.058, 0.046, -0.022], [0.08, -0.18, 0.48]], [2.4, [-0.068, 0.054, -0.024], [0.11, -0.28, 0.64]],   /* 3: the port side */
           [2.6, [0.01, -0.014, 0.012], [0.1, 0.035, -0.1]], [2.85, R, R]],                                               /* snap back to ready */
-        parts: { mag: [[0, 0], [1.16, 0], [1.38, 0.355], [1.52, 0.4], [1.65, 0.31], [1.74, 0.22], [1.84, 0]] },
+        parts: { mag: [[0, 0], [1.16, 0], [1.38, 0.28], [1.52, 0.32], [1.65, 0.25], [1.74, 0.175], [1.84, 0]] },
         R: firing(2.85),
         /* the support hand lets go and drops low before the gun turns: held on, the turn swung the post into its forearm */
-        L: [[0, 'rest'], [0.1, 'rest'], [0.4, 'gripL', AWAY, FREE, 'relax'], [0.8, 'gripL', plus(AWAY, 0, -0.02, 0.02), FREE, 'relax'], onMag(1.05, 0, 'relax', [-0.03, 0, 0.01]), onMag(1.16, 0, 'buzz-mag'),
-          onMag(1.38, 0.355, 'buzz-mag'), onMag(1.52, 0.4, 'buzz-mag'), onMag(1.65, 0.31, 'buzz-mag'), onMag(1.74, 0.22, 'buzz-mag'), onMag(1.84, 0, 'buzz-mag'), onMag(1.94, 0, 'relax', [-0.03, 0, 0.01]),
-          [2.2, 'gripL', AWAY, FREE, 'relax'], [2.52, 'gripL', AWAY, FREE, 'relax'], [2.83, 'rest'], [2.85, 'rest']]
+        L: [[0, 'rest'], [0.1, 'rest'], [0.4, 'gripL', AWAY, FREE, 'buzz-loose'], [0.8, 'gripL', plus(AWAY, 0, -0.02, 0.02), FREE, 'buzz-loose'], onMag(1.05, 0, 'relax', [-0.03, 0, 0.01]), onMag(1.16, 0, 'buzz-mag'),
+          onMag(1.38, 0.28, 'buzz-mag'), onMag(1.52, 0.32, 'buzz-mag'), onMag(1.65, 0.25, 'buzz-mag'), onMag(1.74, 0.175, 'buzz-mag'), onMag(1.84, 0, 'buzz-mag'), onMag(1.94, 0, 'relax', [-0.03, 0, 0.01]),
+          [2.2, 'gripL', AWAY, FREE, 'buzz-loose'], [2.52, 'gripL', AWAY, FREE, 'buzz-loose'], nearPost(2.7), [2.83, 'rest'], [2.85, 'rest']]
       })
     }
   });

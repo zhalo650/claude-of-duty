@@ -5,7 +5,7 @@
    a slim scope with a coated rear lens, a skeleton stock with a cheek rest, a pistol grip and a fore grip.
    Model space: +X right, +Y up, the gun points down -Z, origin = the top of the pistol grip (web of the hand).
    Side profiles below are [forward, up] in metres (forward = -Z).
-   Parts:  bolt (1 = pulled back 70 mm), mag (1 = the cell dropped clear), vent (1 = flaps raised), trigger (1 = pulled),
+   Parts:  bolt (1 = pulled back 70 mm), mag (1 = the cell dropped clear), cell (1 = that cell held aside and tipped), vent (1 = flaps raised), trigger (1 = pulled),
    hammer (the flaps' second hinge: the shot snaps them open).
    Lights: coil (the coils between the rails and the heat slits under the flaps), charge (the two gauges).
    The scope is a short slim tube: aiming fades the gun out for the HUD's scope picture, so the rear lens is solid glass. The `sight` anchor
@@ -115,7 +115,9 @@
     k.box(cyan, 0.004, 0.002, 0.004, 0.008, -0.0098, -0.176);
 
     /* ================= the cell (magazine) ================= */
-    const mag = k.part('mag', 0, -0.008, -0.160);
+    /* `cell` carries `mag`: `mag` slides down out of the well, `cell` takes it aside and tips it, so in a reload the hand can hold it up clear of
+       the gun with its contacts showing. Both stand at 0 when it is seated. */
+    const cell = k.part('cell', 0, -0.008, -0.160), mag = cell.part('mag', 0, 0, 0);
     S(mag, poly, [[-0.034, 0.026], [0.034, 0.026], [0.034, -0.066], [0.026, -0.084], [-0.034, -0.084]], 0.032, 0, 0.004);
     S(mag, steel, [[-0.036, -0.022], [0.036, -0.022], [0.036, -0.029], [-0.036, -0.029]], 0.034, 0, 0.002);            /* top band, sits at the well mouth */
     S(mag, steel, [[-0.037, -0.080], [0.029, -0.080], [0.036, -0.066], [0.039, -0.070], [0.031, -0.090], [-0.040, -0.090]], 0.035, 0, 0.003);   /* base shoe with a toe to pull on */
@@ -275,7 +277,8 @@
       },
       parts: {
         bolt: { kit: bolt, move: [0, 0, 0.070] },
-        mag: { kit: mag, move: [0, -0.150, 0.012] },
+        cell: { kit: cell, move: [-0.100, -0.060, 0.060], rot: [0.40, 0, 0.35] },
+        mag: { kit: mag, move: [0, -0.360, 0.012] },
         vent: { kit: vent, rot: [0.45, 0, 0] },
         hammer: { kit: pop, rot: [0.28, 0, 0] },
         trigger: { kit: trig, rot: [-0.30, 0, 0] }

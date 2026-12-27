@@ -1,7 +1,7 @@
 'use strict';
 /* First-person animation data for the launcher (format: see js/vm/pistol.js). A breech loader: the support hand works the
-   latch, the rear door swings open, a rocket comes up from below, is laid on the bore line, slid in and pushed home with the
-   palm, and the door is swung shut. Hand keys on 'magwell' are metres from the middle of the breech face, in gun space. */
+   latch, the rear door swings open, a rocket comes up from below, is laid on the bore line, slid in with the hand cupped over
+   its tail, rammed with the knuckles, and the fist on the latch bar swings the door shut on it. Hand keys on 'magwell' are metres from the middle of the breech face, in gun space. */
 (function () {
   const SS = window.SS, R = [0, 0, 0];
   const HIP = [0.232, -0.272, -0.6], ROT = [-0.035, -0.005, -0.16], AIM = 0.42;
@@ -14,14 +14,14 @@
   });
   /* The push home. The hand's keys go to the rocket's tail and drive it up the bore; this says how far out of its seat the
      rocket still is (metres back along the bore) from the start of the push, so that it moves because the palm does. */
-  let dur = 1, pushKeys = null, tipKeys = null, gunKeys = null, scrubbed = null;
+  let dur = 1, pushKeys = null, tipKeys = null, gunKeys = null, heldKeys = null, shutKeys = null, ballKeys = null, scrubbed = null;
   function now() {                                                       /* where the reload's film stands, -1 = none runs */
     const g = SS.game && SS.game.ws;
     if (scrubbed) return scrubbed.name.indexOf('reload') === 0 ? scrubbed.t : -1;
     return g && g.reload && g.index === 4 ? g.reload.t * dur / (g.reload.dur || dur) : -1;
   }
-  function keyed(keys) {
-    const t = now();
+  function keyed(keys, at) {
+    const t = at === undefined ? now() : at;
     if (!keys || t < keys[0][0] || t > keys[keys.length - 1][0]) return 0;
     let i = 0;
     while (i < keys.length - 2 && t > keys[i + 1][0]) i++;
@@ -102,6 +102,92 @@
     gun.position.x += (x + S[0]) * move; gun.position.y += (y + S[1]) * move; gun.position.z += (z + AIM + S[2]) * move;
     gun.rotation.set(gun.rotation.x + rx * move, gun.rotation.y + ry * move, gun.rotation.z + rz * move, 'YXZ');
   }
+  /* THE HAND ROUND THE BAR. The view's own finger search starts over from time to time and then lifts a finger 10 to 20 mm off the
+     moving bar for some frames. The bar is a plain upright rod, so here the digits are closed on it directly, every frame: each one
+     curls along one line, from open (0) to shut (1), as far as the keys say (shutKeys) or until it lies on the bar, whichever comes
+     first. heldKeys says how much of that is shown (0 = the search's answer). */
+  const SHUT = { i: [[0.009, -0.497, -0.001, 0.868], [0, -0.647, 0, 0.763], [0, -0.53, 0, 0.848]],
+    m: [[-0.006, -0.519, 0.001, 0.855], [0, -0.606, 0, 0.796], [0, -0.52, 0, 0.854]],
+    t: [[0.514, -0.086, -0.853, 0.025], [0, -0.337, 0, 0.941], [0, -0.403, 0, 0.915]] };
+  const LOOK_HELD = [[1.36, 0], [1.41, 1], [1.84, 1], [1.88, 0]], LOOK_SHUT = [[1.3, 0.6], [1.34, 1.12], [1.83, 1.12], [1.86, 0.75], [1.95, 0.75]];
+  const DIG = {}, rod = { of: null, x: 0, z: 0, y0: 0, y1: 0, r: 0 }, fv = new THREE.Vector3(), fm = new THREE.Matrix4(), fq = new THREE.Quaternion(), reach = (D, want, get) => {                 /* the furthest a bend goes before the digit lies on the bar */
+    let u = 0;
+    while (u < want && get(Math.min(want, u + 0.1)) > -0.001) u = Math.min(want, u + 0.1);
+    if (u < want) { let a = u, b = Math.min(want, u + 0.1); for (let n = 0; n < 4; n++) { const c = (a + b) / 2; if (get(c) > -0.001) a = c; else b = c; } u = a; }
+    return u;
+  };
+  function digits(A) {                                                   /* once: the joints, their open and shut turns, the spheres they are measured with */
+    if (DIG.of === A) return DIG;
+    DIG.of = A; DIG.list = [];
+    A.spec.fingers(A, 'L', { i: [0.02, 0.05, 0.05], m: [0.02, 0.05, 0.05], t: [0.05, 0.1, 0.1] });
+    for (const f in SHUT) {
+      const D = { u: 0, v: 0, w: 0, J: [], open: [], shut: [], was: [], balls: A.spec.proxies(A, 'L').filter((q) => q.part.length === 3 && q.part.charAt(1) === f) };
+      for (let j = 0; j < 3; j++) {
+        const n = A.parts['L' + f + (j + 1)].node, q = SHUT[f][j];
+        D.J.push(n); D.open.push(n.quaternion.clone()); D.shut.push(new THREE.Quaternion(q[0], q[1], q[2], q[3]).normalize()); D.was.push(new THREE.Quaternion());
+      }
+      DIG.list.push(D);
+    }
+    A.spec.fingers(A, 'L', { t: [0.95, 0.75, 0.8] });
+    DIG.list[2].ball = DIG.list[2].J.map((n) => n.quaternion.clone());
+    return DIG;
+  }
+  function measureRod(n) {
+    const b = new THREE.Box3();
+    n.traverse((o) => { if (o.isMesh) { o.geometry.computeBoundingBox(); b.union(o.geometry.boundingBox); } });
+    rod.of = n; rod.x = (b.min.x + b.max.x) / 2; rod.z = (b.min.z + b.max.z) / 2; rod.y0 = b.min.y; rod.y1 = b.max.y; rod.r = 0.0079;
+  }
+  /* room between a digit bent by u and the bar, metres (under 0 = in it) */
+  function room(D, u, v, w) {
+    for (let j = 0; j < 3; j++) D.J[j].quaternion.copy(D.open[j]).slerp(D.shut[j], u + (j ? v : 0) + (j > 1 ? w : 0));
+    if (D.ball && DIG.ball > 0) for (let j = 0; j < 3; j++) D.J[j].quaternion.slerp(D.ball[j], DIG.ball);
+    return gap(D);
+  }
+  function gap(D) {
+    D.J[0].updateMatrixWorld(true);
+    let best = 9;
+    for (const q of D.balls) {
+      fv.set(q.x, q.y, q.z).applyMatrix4(q.node.matrixWorld).applyMatrix4(fm);
+      const dy = Math.max(0, rod.y0 - fv.y, fv.y - rod.y1), side = Math.hypot(fv.x - rod.x, fv.z - rod.z) - rod.r;
+      best = Math.min(best, (side > 0 ? Math.hypot(side, dy) : Math.max(side, dy > 0 ? dy : -9)) * rod.s - q.r * DIG.s);
+    }
+    return best;
+  }
+  function barFist(m, dt) {
+    /* (the look-over tugs at the same bar) */
+    const look = !scrubbed && SS.game && SS.game.ws.index === 4 && SS.game.ws.inspect > 0 ? SS.game.ws.inspect : undefined, held = look ? LOOK_HELD : heldKeys;
+    const k = ramp(keyed(held, look)), A = SS.vm.arms;
+    if (k <= 0 || !A || !A.spec.fingers || !A.spec.proxies) { DIG.live = false; return; }
+    for (const D of digits(A).list) for (let j = 0; j < 3; j++) D.was[j].copy(D.J[j].quaternion);
+    const bar = m.parts.handle.node, want = keyed(look ? LOOK_SHUT : shutKeys, look), H = A.parts.handL.node;
+    if (rod.of !== bar) measureRod(bar);
+    bar.updateWorldMatrix(true, false); H.updateWorldMatrix(true, false);
+    fm.copy(bar.matrixWorld).invert();
+    DIG.ball = look ? 0 : keyed(ballKeys);
+    rod.s = fv.setFromMatrixColumn(bar.matrixWorld, 0).length(); DIG.s = fv.setFromMatrixColumn(H.matrixWorld, 0).length();
+    for (const D of DIG.list) {
+      /* close until it touches (a glove gives a millimetre): the whole digit first, then the two joints that are still free, then the tip */
+      const more = Math.max(0, Math.min(0.45, want - 0.6));
+      let u = 0.25 + reach(D, want - 0.25, (x) => room(D, 0.25 + x, 0, 0));
+      if (DIG.live && dt > 0) u = Math.min(u, D.u + 11 * dt);             /* closing takes a moment, giving way does not */
+      let v = reach(D, more, (x) => room(D, u, x, 0));
+      if (DIG.live && dt > 0) v = Math.min(v, D.v + 8 * dt);
+      let w = reach(D, more, (x) => room(D, u, v, x));
+      if (DIG.live && dt > 0) w = Math.min(w, D.w + 8 * dt);
+      D.u = u; D.v = v; D.w = w;
+      const mine = room(D, u, v, w);
+      if (mine < -0.003) {                                                /* the hand stands so that no bend here is clear: the search knows more ways round */
+        for (let j = 0; j < 3; j++) { const q = D.J[j].quaternion; fq.copy(q); q.copy(D.was[j]); D.was[j].copy(fq); }
+        if (gap(D) > mine) continue;
+        for (let j = 0; j < 3; j++) { const q = D.J[j].quaternion; fq.copy(q); q.copy(D.was[j]); D.was[j].copy(fq); }
+      }
+      if (k < 1) {                                                        /* between the two answers, unless the way between them leads through the bar */
+        for (let j = 0; j < 3; j++) D.J[j].quaternion.copy(D.was[j].slerp(D.J[j].quaternion, k));
+        if (gap(D) < -0.003) room(D, u, v, w);
+      }
+    }
+    DIG.live = true;
+  }
   SS.vm.update = function (dt) {
     const g = SS.game && SS.game.ws;
     plan(g, dt); live();
@@ -109,6 +195,7 @@
     off.on = false;
     const m = SS.vm.models && SS.vm.models[4];
     if (m && m.parts.sight && m.group.visible && g) SS.kit.pose(m, 'sight', 1 - ramp((off.want - 0.05) / 0.6));
+    if (m && m.group.visible) barFist(m, dt);
     return out;
   };
   /* ---------- where the hand is, said by what it holds ----------
@@ -126,7 +213,7 @@
   /* THE LATCH BAR: held like a drawer handle, bar across the roots of the fingers, thumb round it from the other side. One
      turn of the hand serves the whole swing: the bar turns inside the fist. ('part:' keys count from under the part, see viewmodel.js.) */
   const BAR = face([0.92, 0, -0.38], [-0.35, 0.42, -0.84]);
-  const onBar = (out, back) => add([0, 0.053, -0.008], from(BAR, [0.022 + (out || 0), 0.008, -0.029 - (back || 0)])), ON_BAR = onBar(), NEAR_BAR = onBar(0.012, 0.035);
+  const onBar = (out, back) => add([0, 0.057, -0.008], from(BAR, [0.022 + (out || 0), 0.008, -0.029 - (back || 0)])), ON_BAR = onBar(), NEAR_BAR = onBar(0.012, 0.035);
   /* the way back: come at from above, over the bar's free end, so that the fingers do not meet the open door's edge */
   const OVER_BAR = add(NEAR_BAR, [0, 0.03, 0]);
   const LEAVE = face([0.92, 0, -0.38], [-0.3, 0.8, -0.55]);            /* off the opened door: the wrist drops first */
@@ -139,13 +226,15 @@
   const TIP = 0.45, dive = (v) => [v[0], v[1] * Math.cos(TIP) - v[2] * -Math.sin(TIP), v[1] * -Math.sin(TIP) + v[2] * Math.cos(TIP)];
   const TUBE_D = face(dive([-0.82, 0.57, 0]), dive([0.5, 0.72, -0.48])), HELD_D = from(TUBE_D, [0.0517, -0.0035, -0.0176]);
   const midD = (x, y, z) => add([x, y, z], HELD_D);
-  /* THE PUSH: heel of the hand on the rocket's tail. The same hand, flatter, shuts the door */
-  const HEEL = face([0, -0.1, -1], [-0.05, 1, -0.1]), ON_TAIL = add([0, 0.0567, 0.194], from(HEEL, [0.002, 0, 0.012]));
-  /* ROUND THE TAIL: from the grip on the body to the heel on the tail without letting go. The hand is drawn back along the near
+  /* THE PUSH: the hand cupped over the rocket's tail from above and behind, thumb round its near side */
+  const HEEL = face([0.3, -0.45, -0.84], [-0.1, 0.86, -0.5]), TAIL_Q = [0.014, 0.006, 0.004], ON_TAIL = add([0, 0.0567, 0.194], from(HEEL, TAIL_Q));
+  /* the last hand's breadth: the cup does not fit into the breech, so the fingers fold and the knuckles ram the rocket home */
+  const KNOCK = (back) => add([0, 0.0567, 0.196 + back], from(HEEL, [0.036, 0.002, -0.05]));
+  /* ROUND THE TAIL: from the grip on the body to the cup on the tail without letting go. The hand is drawn back along the near
      side, follows the taper in, and rolls over the tail's edge. One pair of arrays is the place and the turn of both keys of this
      stretch; it is worked out for each frame. [share of the stretch, metres back from the rocket's middle, the axis seen from the hand, share of the turn] */
-  const ROUND = [[0, 0, [0.0517, -0.0035, -0.0176], 0], [0.38, 0.062, [0.0505, -0.0035, -0.012], 0.1], [0.68, 0.125, [0.046, -0.002, -0.002], 0.45], [0.86, 0.172, [0.032, -0.001, 0.006], 0.65], [1, 0.194, [0.002, 0, 0.012], 1]];
-  const LAY = 0.085, SL = { p: [0, 0, 0], r: [0, 0, 0] }, qA = new THREE.Quaternion(), qB = new THREE.Quaternion();
+  const ROUND = [[0, 0, [0.0517, -0.0035, -0.0176], 0], [0.38, 0.062, [0.0505, -0.0035, -0.012], 0.1], [0.68, 0.125, [0.046, -0.002, -0.002], 0.45], [0.86, 0.172, [0.032, -0.001, 0.006], 0.65], [1, 0.194, TAIL_Q, 1]];
+  const PROUD = 0.026, LAY = 0.085, SL = { p: [0, 0, 0], r: [0, 0, 0] }, qA = new THREE.Quaternion(), qB = new THREE.Quaternion();
   let slideAt = [0, 1];
   function live() {
     const u = clamp01((now() - slideAt[0]) / (slideAt[1] - slideAt[0]));
@@ -160,23 +249,16 @@
   }
   /* on the way home, seen from the eye: the last two stops before the foregrip, which is somewhere else when the tube is aimed */
   const HOME = [0.078, -0.35, -0.71], WAY = [0.026, -0.25, -0.595];
-  const PALM = face([0, 0, -1], [-0.1, 1, 0]), TURNING = face([0.55, 0.1, -0.6], [0.05, 1, -0.45]);   /* flat on the door, and coming off it */
-  /* the middle of the door's outer face when the door is at v, from the breech */
-  const HX = 0.072 * 0.85, SWING = 2.45;
-  const onDoor = (v, x, y, z) => {
-    const a = v * SWING, co = Math.cos(a), si = Math.sin(a), px = -HX + 0.008, pz = 0.028;
-    return add([HX + px * co + pz * si + (x || 0), (y || 0) - 0.01, -px * si + pz * co + (z || 0)], from(PALM, [0.0132, 0, 0]));
-  };
-  const C_HAND = [0.5, 0.5, 0.4];                                     /* travelling: a ready, half-closed hand */
+  const FLAT = [0.08, 0.1, 0.1], C_HAND = [0.5, 0.5, 0.4];                                     /* travelling: a ready, half-closed hand */
   const OPENED = [0.3, 0.35, 0.3], FIST = [0.8, 0.95, 0.8], T_FIST = [0.8, 0.5, 0.6];   /* reaching for the bar; closed on it, thumb over the other side */
   const WRAP = [0.6, 0.6, 0.6];                                       /* round the rocket */
-  const SLIP = [0.5, 0.45, 0.45], HEEL_C = [0.3, 0.4, 0.35], PALM_C = [0.08, 0.16, 0.12];
+  const SLIP = [0.5, 0.45, 0.45], CUP = [0.75, 0.5, 0.3], HALF_FIST = [0.85, 0.8, 0.5], T_KNOCK = [0.75, 0.5, 0.5], T_CUP = [0.5, 0.7, 0.6], T_HALF = [0.6, 0.5, 0.5];
   const withM = (f) => { f.m = f.i; return f; };                     /* the other fingers go with the index */
   const SEAT = 0.205;                                                 /* the seated rocket's middle is this far inside the breech */
 
   /* Written once, for the plain reload (door at 0.36 s, rocket at 1.35, shut at 1.98, over at 2.4); a quicker one (upgrades) is the
      same film run faster, stretch by stretch, so that each of the rules' own moments still falls on its picture. */
-  const PLAIN = { open: 0.36, rocket: 1.35, close: 1.98, dur: 2.4 }, SLIDE_T = [1.07, 1.255];
+  const PLAIN = { open: 0.36, rocket: 1.35, close: 1.98, dur: 2.4 }, SLIDE_T = [1.07, 1.22];
   function reload(r) {
     const a = film(PLAIN), from = [0, 0.36, 1.35, 1.98, 2.4], to = [0, r.open, r.rocket, r.close, r.dur];
     const at = (t) => { let i = 0; while (i < 3 && t > from[i + 1]) i++; return to[i] + (t - from[i]) * (to[i + 1] - to[i]) / (from[i + 1] - from[i]); };
@@ -186,26 +268,29 @@
     for (const n in a.fingers.L) a.fingers.L[n] = warp(a.fingers.L[n]);
     for (const n in a.hide) a.hide[n] = [a.hide[n][0], at(a.hide[n][1])];
     a.gun = warp(a.gun); a.L = warp(a.L); a.dur = dur = r.dur; gunKeys = a.gun; slideAt = [at(SLIDE_T[0]), at(SLIDE_T[1])];
-    pushKeys = warp(pushKeys); tipKeys = warp(tipKeys);
+    pushKeys = warp(pushKeys); tipKeys = warp(tipKeys); heldKeys = warp(heldKeys); shutKeys = warp(shutKeys); ballKeys = warp(ballKeys);
     return a;
   }
   function film(r) {
     const o = r.open, k = r.rocket, c = r.close, d = r.dur;
-    const lay = LAY, h0 = k - 0.28, up = o + 0.54, p0 = k - 0.07;                 /* where the hand lets go of the body, when, and when it starts to push */
-    tipKeys = [[o + 0.3, 1], [up, 1], [up * 0.75 + (k - 0.36) * 0.25, 0.85], [up * 0.5 + (k - 0.36) * 0.5, 0.34], [up * 0.25 + (k - 0.36) * 0.75, 0.01], [k - 0.36, 0]].map((q) => [q[0], q[1] * TIP]); pushKeys = [[h0 - 0.02, lay + SEAT], [p0, lay + SEAT], [p0 + 0.03, (lay + SEAT) * 0.92], [k + 0.075, 0.03], [k + 0.11, 0], [k + 0.16, 0]];   /* seated at k + 0.11, on the thunk of rocket_load */
+    const lay = LAY, h0 = k - 0.28, up = o + 0.54, p0 = k - 0.105, in0 = k + 0.03, in1 = k + 0.082, in2 = k + 0.13;                 /* where the hand lets go of the body, when, and when it starts to push */
+    tipKeys = [[o + 0.3, 1], [up, 1], [up * 0.75 + (k - 0.36) * 0.25, 0.85], [up * 0.5 + (k - 0.36) * 0.5, 0.34], [up * 0.25 + (k - 0.36) * 0.75, 0.01], [k - 0.36, 0]].map((q) => [q[0], q[1] * TIP]); pushKeys = [[h0 - 0.02, lay + SEAT], [p0, lay + SEAT], [p0 + 0.03, (lay + SEAT) * 0.92], [in0 - 0.022, 0.08], [in0, 0.066], [in1, 0.066], [in2 - 0.01, PROUD], [c - 0.058, PROUD], [c, 0]];   /* rammed at in2, on the thunk of rocket_load; the last 26 mm are the door's: its plate presses the rocket home as it shuts */
     const P = at(0.20, -0.165, -0.69), Q = turn(-0.02, -0.72, -0.1);              /* rear door turned up to the loading hand */
     const near = (dx, dy, dz) => [P[0] + dx, P[1] + dy, P[2] + dz];
     const tilt = (a, b, e) => [Q[0] + a, Q[1] + b, Q[2] + e];
-    /* the door and its latch bar, one set of keys: drawn open with the bar in the fist, drawn back, let go ajar, and still until the palm is on it and
-       pushes it shut */
-    const AJAR = 0.27;
-    const b0 = c - 0.32, b1 = c - 0.166;                               /* the fist is on the bar for the way back */
-    const swing = [[0, 0], [o - 0.015, 0], [o + 0.027, 0.07], [o + 0.18, 0.88], [o + 0.24, 1], [b0 + 0.012, 1], [b0 + 0.057, 0.87], [b1, 0.35], [b1 + 0.022, AJAR], [c - 0.057, AJAR], [c, 0]];
+    /* the door and its latch bar, one set of keys: drawn open with the bar in the fist, let go open, and drawn
+       shut with the fist on it all the way */
+    const b0 = c - 0.3;                               /* the fist is on the bar for the way back */
+    heldKeys = [[o - 0.058, 0], [o - 0.018, 1], [o + 0.362, 1], [o + 0.387, 0], [b0 - 0.01, 0], [b0 + 0.02, 1], [c + 0.05, 1], [c + 0.08, 0]];
+    shutKeys = [[o - 0.1, 0.45], [o - 0.05, 0.6], [o - 0.02, 1.12], [o + 0.262, 1.12], [o + 0.28, 0.75], [o + 0.295, 0.75], [o + 0.32, 1], [o + 0.44, 1],
+      [b0 - 0.08, 0.6], [b0 - 0.03, 0.6], [b0 + 0.005, 1.12], [c + 0.012, 1.12], [c + 0.03, 0.4], [c + 0.06, 0.45], [c + 0.095, 0.85], [c + 0.14, 0.85]];
+    ballKeys = [[o + 0.29, 0], [o + 0.32, 1], [o + 0.44, 1]];               /* let go: the thumb comes in over the fingers, a loose fist */
+    const swing = [[0, 0], [o + 0.008, 0], [o + 0.046, 0.07], [o + 0.2, 0.88], [o + 0.26, 1], [b0 + 0.024, 1], [b0 + 0.066, 0.87], [c - 0.05, 0.16], [c, 0]];
     return {
       dur: d,
       gun: [[0, R, R], [0.09, [-0.01, 0.02, 0.0], [0.05, -0.1, 0.02]], [o - 0.1, near(0, 0, -0.02), Q], [o + 0.13, near(0.0, -0.012, -0.06), tilt(0.03, 0.02, -0.07)],
-        [o + 0.3, near(-0.01, 0, -0.05), Q], [k - 0.36, near(-0.012, 0.006, 0), tilt(-0.03, 0.03, 0.06)], [k - 0.2, near(-0.004, 0, 0), tilt(-0.04, 0, 0.03)],
-        [k - 0.04, near(0.0, -0.01, -0.008), tilt(-0.05, 0, 0)], [k + 0.14, near(0.012, -0.012, -0.04), tilt(-0.08, -0.03, -0.03)],
+        [o + 0.3, near(-0.01, 0.004, -0.085), Q], [k - 0.36, near(-0.012, 0.006, 0), tilt(-0.03, 0.03, 0.06)], [k - 0.12, near(0.02, 0, -0.06), tilt(-0.04, -0.06, 0.03)],
+        [k + 0.02, near(0.02, -0.01, -0.06), tilt(-0.05, -0.05, 0)], [k + 0.14, near(0.024, -0.012, -0.085), tilt(-0.08, -0.05, -0.03)],
         [b0, near(0, -0.01, -0.06), tilt(-0.04, 0.03, 0.02)], [c - 0.08, near(0, -0.01, -0.03), tilt(-0.05, 0, 0)], [c + 0.02, near(0.012, -0.012, -0.04), tilt(-0.08, -0.03, -0.05)],
         [c + 0.13, near(0.004, 0.0, -0.01), tilt(0.01, 0.02, 0.02)], [d - 0.14, [0.012, -0.014, 0], [0.05, -0.05, 0.05]], [d, R, R]],
       parts: { breech: swing, handle: swing },
@@ -213,24 +298,23 @@
       carry: { rocket: [[0, 0], [o + 0.37, 0], [o + 0.38, 1], [h0, 1], [h0 + 0.02, 0]] },
       /* the shape is made on the way, a tenth of a second before the touch, and held until the hand is clear */
       fingers: { L: withM({
-        i: [[0, 'hold'], [0.012, 'hold'], [0.07, OPENED], [o - 0.13, OPENED], [o - 0.05, FIST], [o + 0.24, FIST], [o + 0.29, OPENED], [o + 0.36, C_HAND],
-          [o + 0.44, WRAP], [h0 - 0.01, WRAP], [h0 + 0.05, SLIP], [p0 - 0.07, HEEL_C], [k + 0.12, HEEL_C], [b0 - 0.13, OPENED], [b0 - 0.08, OPENED], [b0, FIST],
-          [b1, FIST], [b1 + 0.04, PALM_C], [c + 0.12, PALM_C], [d - 0.14, 'hold'], [d, 'hold']],
-        t: [[0, 'hold'], [0.012, 'hold'], [0.07, 'open'], [o - 0.13, 'open'], [o - 0.08, T_FIST], [o + 0.24, T_FIST], [o + 0.29, 'open'], [o + 0.44, 'hold'],
-          [h0 - 0.01, 'hold'], [h0 + 0.07, 'open'], [k + 0.12, 'open'], [b0 - 0.08, 'open'], [b0, T_FIST], [b1, T_FIST], [b1 + 0.04, 'open'], [c + 0.04, 'open'],
+        i: [[0, 'hold'], [0.012, 'hold'], [0.07, OPENED], [o - 0.14, OPENED], [o - 0.09, FIST], [o - 0.02, FIST], [o + 0.05, C_HAND], [o + 0.24, C_HAND], [o + 0.28, FLAT], [o + 0.33, FLAT], [o + 0.38, C_HAND],
+          [o + 0.44, WRAP], [h0 - 0.01, WRAP], [h0 + 0.05, SLIP], [p0 - 0.05, CUP], [in0 - 0.01, CUP], [in1 - 0.01, HALF_FIST], [in2 + 0.01, HALF_FIST], [b0 - 0.13, OPENED], [b0 + 0.09, OPENED], [b0 + 0.16, FIST],
+          [c + 0.01, FIST], [c + 0.055, OPENED], [c + 0.14, C_HAND], [d - 0.1, OPENED], [d - 0.045, OPENED], [d, 'hold']],
+        t: [[0, 'hold'], [0.012, 'hold'], [0.07, 'open'], [o - 0.13, 'open'], [o - 0.09, T_FIST], [o + 0.26, T_FIST], [o + 0.29, 'open'], [o + 0.44, 'hold'],
+          [h0 - 0.01, 'hold'], [p0 - 0.05, T_CUP], [in0 - 0.01, T_CUP], [in1 - 0.01, T_KNOCK], [in2 + 0.01, T_KNOCK], [b0 - 0.13, T_HALF], [b0 - 0.07, T_HALF], [b0 - 0.02, T_FIST], [c + 0.01, T_FIST], [c + 0.05, 'open'],
           [d - 0.14, 'hold'], [d, 'hold']]
       }) },
       L: [[0, 'rest'], [0.05, 'gripL', [-0.062, -0.06, 0.038], [0.1, -0.9, 1.15], 'hold'], [0.14, 'away', [0.066, -0.288, -0.727], TRAVEL, 'hold', 'linear'], [0.222, 'away', [-0.002, -0.182, -0.628], TRAVEL, 'hold', 'linear'],
-        [o - 0.06, 'part:handle', NEAR_BAR, BAR, 'hold'],
-        [o - 0.024, 'part:handle', ON_BAR, BAR, 'hold'], [o + 0.24, 'part:handle', ON_BAR, BAR, 'hold'],
-        [o + 0.272, 'part:handle', onBar(0.012, 0.04), LEAVE, 'hold'],
-        [o + 0.45, 'magwell', midD(0, -0.19, 0.24), TUBE_D, 'hold'], [up, 'magwell', midD(0, -0.092, 0.24), TUBE_D, 'hold'],
+        [o - 0.067, 'part:handle', NEAR_BAR, BAR, 'hold'],
+        [o - 0.034, 'part:handle', ON_BAR, BAR, 'hold'], [o + 0.26, 'part:handle', ON_BAR, BAR, 'hold'],
+        [o + 0.3, 'part:handle', add(onBar(0.012, 0.04), [0, -0.012, 0]), LEAVE, 'hold'], [o + 0.35, 'part:handle', add(onBar(0.014, 0.05), [-0.012, -0.085, 0.012]), LEAVE, 'hold'],
+        [o + 0.475, 'magwell', midD(0, -0.168, 0.24), TUBE_D, 'hold'], [up, 'magwell', midD(0, -0.092, 0.24), TUBE_D, 'hold'],
         [k - 0.36, 'magwell', mid(0, -0.004, 0.208), TUBE, 'hold'], [h0, 'magwell', mid(0, 0, lay), TUBE, 'hold'], [h0 + 0.0001, 'magwell', SL.p, SL.r, 'hold', 'linear'], [p0 - 0.0251, 'magwell', SL.p, SL.r, 'hold', 'linear'],
-        [p0 - 0.025, 'part:rocket', ON_TAIL, HEEL, 'hold'], [k + 0.12, 'part:rocket', ON_TAIL, HEEL, 'hold'],
+        [p0 - 0.025, 'part:rocket', ON_TAIL, HEEL, 'hold'], [in0, 'part:rocket', ON_TAIL, HEEL, 'hold'], [in1, 'part:rocket', KNOCK(0), HEEL, 'hold'], [in2 + 0.012, 'part:rocket', KNOCK(0), HEEL, 'hold'],
         [b0 - 0.052, 'part:handle', OVER_BAR, BAR, 'hold'],
-        [b0 - 0.012, 'part:handle', ON_BAR, BAR, 'hold'], [b1 + 0.01, 'part:handle', ON_BAR, BAR, 'hold', 'linear'],
-        [c - 0.09, 'magwell', onDoor(AJAR, -0.034, -0.01, 0.028), PALM, 'hold'], [c - 0.06, 'magwell', onDoor(AJAR), PALM, 'hold'],
-        [c - 0.031, 'magwell', onDoor(AJAR * 0.5), PALM, 'hold'], [c, 'magwell', onDoor(0), PALM, 'hold'], [c + 0.012, 'magwell', onDoor(0), PALM, 'hold'], [c + 0.082, 'magwell', onDoor(0.07, -0.02, -0.065, 0.05), TURNING, 'hold'],
+        [b0 - 0.012, 'part:handle', ON_BAR, BAR, 'hold'], [c + 0.012, 'part:handle', ON_BAR, BAR, 'hold'],
+        [c + 0.06, 'part:handle', onBar(0.012, 0.04), BAR, 'hold'],
         [c + 0.186, 'away', WAY, TRAVEL, 'hold'], [c + 0.275, 'away', HOME, TRAVEL, 'hold'],
         [d - 0.05, 'gripL', [-0.045, -0.085, 0.03], [0.1, -0.9, 1.15], 'hold'], [d, 'rest']]
     };

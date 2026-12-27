@@ -27,6 +27,9 @@
   const HOP_T = 0.12, HOP_ADD = 0.8, HOP_MAX = 16, HOP_BLEED = 2.3;
   /* a wall run meant by the player (stick toward the wall, or flying into it this fast) may add this much; a catch adds nothing */
   const RUN_GAIN = 1.5, RUN_INTO = 2;
+  /* the wall bounce: how long its window lasts and its sweet part (seconds from the contact). The window holds you on the wall by
+     lightening gravity, but only from this rise (m/s) down, so a jump made right at the wall is held and never floated upward */
+  const BNC_T = 0.32, BNC_SWEET = 0.11, HOLD_VY = 6.2;
   /* wall grip (contract 19.9): a run drains it by the second, a kick and a bounce cost a piece, only the ground gives it back.
      A run needs GRIP_RUN seconds' worth to catch; the GRIP_MOVES-th kick or bounce of one air time takes whatever is left */
   const GRIP0 = { run: 0.30, kick: 0.15, bounce: 0.25, perfect: 0.15, delay: 0.25, refill: 1.0 }, GRIP_RUN = 0.25, GRIP_MOVES = 5;
@@ -48,7 +51,7 @@
   const FRESH = {
     x: 0, y: 0, z: 0, yaw: 0, pitch: 0, vx: 0, vy: 0, vz: 0, hp: 100, alive: true,
     bob: 0, shake: 0, hurtT: 0, sinceHurt: 99, od: 0, safeT: 0,
-    grounded: true, groundT: 1, airT: 0, jumpBuf: 0, sincePress: 9, coyote: 0, slideBuf: 0, sliding: false, slideT: 0, slideCd: 0, sprinting: false,
+    grounded: true, groundT: 1, airT: 0, jumpBuf: 0, sincePress: 9, ownPress: 9, coyote: 0, slideBuf: 0, sliding: false, slideT: 0, slideCd: 0, sprinting: false,
     eyeH: EYE, landDip: 0, tilt: 0, hops: 0, speed: 0,
     airJumps: 0, wallrun: 0, wallT: 0, wallNx: 0, wallNz: 0, mantling: 0, mantleY: 0, grappling: false,
     grip: 1, exposed: 0,   /* wall grip left 0..1, and how long the feet have been off the ground 0..1 (robots read it) */
@@ -70,7 +73,7 @@
     hvx: 0, hvz: 0, hvT: 0, push: 0, wvy: 0, chain: false,
     floorY: 0, reach: 0.9, runKey: -1, runY: 0, alley: false, cap: 0, dip: 0 };
   const used = [];                                    /* wall faces bounced off since the feet or a run on another face cleared them */
-  const bnc = { vx: 0, vz: 0, nx: 0, nz: 0, cd: 0, key: -1 };
+  const bnc = { vx: 0, vz: 0, nx: 0, nz: 0, cd: 0, key: -1, wait: 0 };          /* wait: seconds left of a contact whose window is not shown yet */
   const lock = { nx: 0, nz: 0, plane: 0, t: 0 };
   const safe = { x: 0, y: 0, z: 0, t: 0, has: false };
   let wallCoy = 0, noSteer = 0, techHold = 0, stepPhase = 0, wx = 0, wz = 0, wm = 0, sx = 0, sz = 0;   /* wish direction (sx,sz), amount wm */
@@ -82,7 +85,7 @@
   function freshFaces() { used.length = 0; M.runKey = -1; }
   function clearMoves() {
     freshFaces(); M.floorY = p.y; M.reach = p.r + 0.45;
-    M.on = false; M.cut = M.easing = false; M.cd = 0; M.boost = 0; M.hvT = 0; M.push = 0; M.chain = false; sNod.x = sNod.v = 0; bnc.cd = 0; lock.t = 0; wallCoy = 0; noSteer = 0; techHold = 0;
+    M.on = false; M.cut = M.easing = false; M.cd = 0; M.boost = 0; M.hvT = 0; M.push = 0; M.chain = false; sNod.x = sNod.v = 0; bnc.cd = bnc.wait = 0; lock.t = 0; wallCoy = 0; noSteer = 0; techHold = 0;
     sEye.x = EYE; sDip.x = sStep.x = sRoll.x = sBob.x = 0; sEye.v = sDip.v = sStep.v = sRoll.v = sBob.v = sFov.v = 0;
   }
 
@@ -242,7 +245,27 @@
     } else if ((techHold -= h) <= 0) p.tech = null;
   }
 
-  /* ---------- wall bounce ---------- */
+  /* ---------- wall bounce ----------
+     It needs a press of its own, made in the air: p.ownPress is the time since such a press (the press that made a jump, a kick or
+     a boost is spent, and never counts here; p.sincePress is the time since any press) */
+  /* pushing square into a wall whose top this arc still brings into reach: that is a climb, never a bounce */
+  function climbing(nx, nz) {
+    if (wm <= 0.3 || sx * nx + sz * nz > -0.6 || !climbOk()) return false;
+    const x = p.x - nx * (p.r + 0.1), z = p.z - nz * (p.r + 0.1);
+    if (CL(W.toCell(x)) || CL(W.toCell(z)) || hz(x, z)) return false;
+    const up = Math.max(0, p.vy);
+    return W.heightAt(x, z) < p.y + up * up / (2 * GRAV) + REACH - 0.05;
+  }
+  /* the contact is remembered, and its window opens while a press would really bounce: feet off the ground, no top to climb */
+  function openBounce() {
+    if (p.grounded || p.wallrun || p.grappling || isOpen('bounce')) return;
+    const nx = bnc.nx, nz = bnc.nz;
+    if (climbing(nx, nz) || W.heightAt(p.x - nx * (p.r + 0.25), p.z - nz * (p.r + 0.25)) <= p.y + REACH) return;
+    openTech('bounce', BNC_T, 0, BNC_SWEET);
+    p.tech.t = Math.max(0, p.tech.dur - bnc.wait); bnc.wait = 0;      /* the clock runs from the contact */
+    p.vy = Math.max(p.vy, 0);
+    if (p.ownPress <= BUF * assist()) bounce(p.ownPress <= 0.07 * assist());    /* pressed just before contact */
+  }
   function bounce(perfect) {
     const s = Math.hypot(bnc.vx, bnc.vz), nx = bnc.nx, nz = bnc.nz, vn = bnc.vx * nx + bnc.vz * nz;
     let dx = (bnc.vx - 2 * vn * nx) / s, dz = (bnc.vz - 2 * vn * nz) / s;
@@ -253,7 +276,7 @@
     if (away < 0.4) { dx += nx * (0.4 - away); dz += nz * (0.4 - away); l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l; }
     const out = Math.min(MAXV, s * (perfect ? 1.25 : 1.12));
     p.vx = dx * out; p.vz = dz * out; p.vy = airVy(perfect ? 9.2 : 7.2);
-    p.grounded = false; p.coyote = 0; p.jumpBuf = 0; p.sincePress = 9; p.airJumps = 0; p.sliding = false; bnc.cd = 0.2; noSteer = 0.6;
+    p.grounded = false; p.coyote = 0; p.jumpBuf = 0; p.sincePress = p.ownPress = 9; p.airJumps = 0; p.sliding = false; bnc.cd = 0.2; bnc.wait = 0; noSteer = 0.6;
     const key = bnc.key;
     used.push(key); M.runKey = key; M.runY = p.y; hopTo = 0;
     spend(perfect ? GR.perfect : GR.bounce);
@@ -265,6 +288,8 @@
   }
 
   /* ---------- mantle and vault ---------- */
+  /* with automatic climbing off, a ledge is climbed only while the jump button is in use */
+  const climbOk = () => SS.settings.autoMantle !== false || I.jumpHeld || p.sincePress < 0.65;
   const hz = (x, z) => W.hazardAt && W.hazardAt(x, z);
   const CL = (c) => c <= 0 || c >= W.N - 1;                        /* a border column or row: never a ledge */
   const onTop = (x, z, h) => Math.abs(W.heightAt(x, z) - h) < 0.05;
@@ -455,7 +480,7 @@
   }
   function pressBoost() {
     const t = p.tech, q = t.t >= t.sweet0 && t.t <= t.sweet1 ? 1 : 0.6;
-    p.jumpBuf = 0; p.slideBuf = 0;
+    p.jumpBuf = 0; p.slideBuf = 0; p.ownPress = 9;
     resolveTech(q > 0.8 ? 'perfect' : 'good');
     if (M.on) M.boost = q; else boost(q);
   }
@@ -618,7 +643,7 @@
     if (corridorSide(nx, nz)) M.alley = true;
     p.vy = M.alley ? alleyVy(p.vy) : airVy(p.vy);
     if (p.wallrun) endWall(false);
-    wallCoy = 0; noSteer = 0.75; p.jumpBuf = 0; p.airJumps = 0; p.airT = 0.05; M.cd = 0.15; M.hvT = 0; M.chain = true; hopTo = 0;
+    wallCoy = 0; noSteer = 0.75; p.jumpBuf = 0; p.ownPress = 9; p.airJumps = 0; p.airT = 0.05; M.cd = 0.15; M.hvT = 0; M.chain = true; hopTo = 0;
     spend(GR.kick);
     if (isOpen('kick')) resolveTech(perfect ? 'perfect' : 'good');
     A.play('wallkick'); if (perfect) A.play('tech_ok');
@@ -630,7 +655,7 @@
   function jumpInput() {
     if (p.jumpBuf > 0) {
       if (isOpen('mantle')) { pressBoost(); return; }
-      if (isOpen('bounce')) { bounce(p.tech.t <= p.tech.sweet1); return; }
+      if (isOpen('bounce') && !p.grounded && !climbing(bnc.nx, bnc.nz)) { bounce(p.tech.t <= p.tech.sweet1); return; }
       if (p.wallrun && I.moveY > 0.5 && Math.sin(p.yaw) * p.wallNx + Math.cos(p.yaw) * p.wallNz > 0.5 && wallTop(p.wallNx, p.wallNz) - p.y <= REACH) {
         /* facing a wall whose top is in reach, forward and jump: climb it instead of kicking off */
         let dx = -p.wallNx + p.vx / (Math.hypot(p.vx, p.vz) || 1), dz = -p.wallNz + p.vz / (Math.hypot(p.vx, p.vz) || 1);
@@ -658,7 +683,7 @@
         if (speed > top) setSpeed(speed = top);          /* a sideways stick turns the hop, it does not add to it */
       }
       if (timed && wm > 0.1 && speed > RUN * 0.85) { if (speed < HOP_MAX && aim() <= 0.5) setSpeed(Math.min(HOP_MAX, speed + HOP_ADD)); p.hops++; } else p.hops = 0;
-      p.vy = JUMP; p.grounded = false; p.coyote = 0; p.jumpBuf = 0; p.airT = 0;
+      p.vy = JUMP; p.grounded = false; p.coyote = 0; p.jumpBuf = 0; p.ownPress = 9; p.airT = 0;
       if (p.sliding) { p.sliding = false; p.slideCd = 0.3; SS.emit('slide', false); }
       A.play('jump'); SS.emit('jump', false);
       return;
@@ -744,13 +769,14 @@
     p.coyote = p.grounded ? COYOTE : Math.max(0, p.coyote - h);
     if (M.cd > 0) M.cd -= h;
     if (bnc.cd > 0) bnc.cd -= h;
+    if (bnc.wait > 0) bnc.wait -= h;
     if (lock.t > 0) lock.t -= h;
     if (wallCoy > 0) wallCoy -= h;
     if (noSteer > 0) noSteer -= h;
     if (M.hvT > 0) M.hvT -= h;
     p.slideCd -= h;
 
-    if (M.on) { stepMantle(h); if (grappleDt) SS.grapple.update(grappleDt); if (p.grappling && M.on) { M.on = false; p.mantling = 0; } return; }
+    if (M.on) { bnc.wait = 0; stepMantle(h); if (grappleDt) SS.grapple.update(grappleDt); if (p.grappling && M.on) { M.on = false; p.mantling = 0; } return; }
 
     let speed = Math.hypot(p.vx, p.vz);
     jumpInput();
@@ -813,7 +839,7 @@
         }
         if (wm > 0.1 && Math.abs(I.moveX) < 0.3 && !p.grappling && noSteer <= 0) steerVel(sx, sz, 1.5, h);
         /* a window on the wall holds you there for a moment */
-        p.vy -= GRAV * (isOpen('bounce') ? 0.25 : 1) * h; p.airT += h;
+        p.vy -= GRAV * (isOpen('bounce') && p.vy <= HOLD_VY ? 0.25 : 1) * h; p.airT += h;
       } else p.airT += h;
       if (!p.grappling) { const s = Math.hypot(p.vx, p.vz); if (s > TOP) setSpeed(Math.min(MAXV, s - (s - TOP) * 0.6 * h)); }
     }
@@ -862,29 +888,27 @@
       SS.emit('land', down);
     }
 
-    /* with automatic climbing off, a ledge is climbed only while the jump button is in use */
-    const climbOk = SS.settings.autoMantle !== false || I.jumpHeld || p.sincePress < 0.65;
-    if (!climbOk) M.push = 0;
-    if (climbOk && !p.grappling && !p.wallrun && M.cd <= 0 && findLedge()) return;
-    if (climbOk && p.grounded && M.cd <= 0 && pushClimb(h)) return;
+    const canClimb = climbOk();
+    if (!canClimb) M.push = 0;
+    if (canClimb && !p.grappling && !p.wallrun && M.cd <= 0 && findLedge()) return;
+    if (canClimb && p.grounded && M.cd <= 0 && pushClimb(h)) return;
 
-    /* a square hit on a tall wall opens the bounce window; a glancing one just slides along */
+    /* a square hit on a tall wall is a contact to bounce from (openBounce); a glancing one just slides along */
     if (hitWall && bnc.cd <= 0 && !p.grappling && !p.wallrun && !isOpen('bounce')) {
       const s = Math.hypot(pvx, pvz), into = -(pvx * nx + pvz * nz);
       /* one bounce per face until the feet or a run on another face: a wall can never be laddered */
       if (s >= 10 && into > s * 0.71 && W.heightAt(p.x - nx * (p.r + 0.1), p.z - nz * (p.r + 0.1)) > p.y + REACH &&
           used.indexOf(faceOf(nx, nz)) < 0) {
         if (p.grip < Math.max(GR.bounce, GR.perfect)) slip(); else {
-        bnc.key = faceOf(nx, nz); bnc.vx = pvx; bnc.vz = pvz; bnc.nx = nx; bnc.nz = nz; bnc.cd = 0.45;
-        openTech('bounce', 0.32, 0, 0.11);
+        bnc.key = faceOf(nx, nz); bnc.vx = pvx; bnc.vz = pvz; bnc.nx = nx; bnc.nz = nz; bnc.cd = 0.45; bnc.wait = BNC_T * assist();
         if (p.sliding) { p.sliding = false; SS.emit('slide', false); }
-        if (!p.grounded) p.vy = Math.max(p.vy, 0);
-        if (p.sincePress <= BUF * assist()) bounce(p.sincePress <= 0.07 * assist());    /* pressed just before contact */
         }
       }
     }
+    if (bnc.wait > 0) openBounce();
 
-    if (!p.grounded && !p.wallrun && !p.grappling && !isOpen('bounce')) startWall();
+    /* a square hit is a bounce or a climb, never the start of a run along the wall */
+    if (!p.grounded && !p.wallrun && !p.grappling && !isOpen('bounce') && bnc.wait <= 0) startWall();
   }
 
   PL.update = function (dt) {
@@ -911,7 +935,7 @@
       if (p.sliding) { p.sliding = false; p.slideCd = 0.2; SS.emit('slide', false); }
     }
     slideWasHeld = !!I.slideHeld;
-    if (I.jump) { p.jumpBuf = BUF * assist(); p.sincePress = 0; }
+    if (I.jump) { p.jumpBuf = BUF * assist(); p.sincePress = p.ownPress = 0; }
     if (I.slide) p.slideBuf = 0.25;
 
     const n = Math.max(1, Math.ceil(dt * HZ - 1e-6)), h = dt / n, fromX = p.x, fromZ = p.z;
@@ -920,7 +944,7 @@
       const wasSafe = p.safeT;
       move(h, i === 0 ? dt : 0);
       if (p.safeT > wasSafe) break;                /* respawned */
-      p.jumpBuf = Math.max(0, p.jumpBuf - h); p.slideBuf = Math.max(0, p.slideBuf - h); p.sincePress += h;
+      p.jumpBuf = Math.max(0, p.jumpBuf - h); p.slideBuf = Math.max(0, p.slideBuf - h); p.sincePress += h; p.ownPress += h;
       p.safeT = Math.max(0, p.safeT - h);
       tickTech(h);
       /* camera springs */

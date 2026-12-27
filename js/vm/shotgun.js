@@ -40,10 +40,20 @@
     /* the fore-end hold: fingers round the far side, only a little past where they meet the wood (asked to curl much further,
        a finger jumps that far for a frame whenever it is fitted again), thumb along the wood */
     'scatter-hold': { base: 'hold', i: [1.22, 0.84, 0.58], m: [1.24, 0.9, 0.63], td: [0.4, 0.83, 0.41], tc: [0.2, -0.24, 0.95], tj: [0.1, 0.1] },
-    /* a shell between the thumb's pad and the pads of the fingers, 40 mm out from the palm */
-    /* the last push: the thumb's tip on the shell's base, the fingers folding in behind it */
-    'scatter-push': { base: 'pinch', i: [0.97, 1.14, 0.68], m: [0.39, 1.27, 0.25], td: [0.54, 0.015, 0.842], tc: [1, 0, -0.3], tj: [0, 0] },
-    'scatter-pinch': { base: 'pinch', i: [0.72, 0.78, 0.7], m: [0.74, 0.8, 0.72], td: [0.27, -0.1, 0.96], tc: [1, 0, -0.3], tj: [0.1, 0.15] }
+    /* (C16-03) the pinch: thumb on one side of the shell, the bent index on the other, the other three round the second shell */
+    'scatter-nip': { base: 'fist', i: [0.554, 1.688, 0.906], m: [0.994, 1.638, 0.615], td: [0.312, 0.407, 1.538], tc: [0.3, -1, 0], tj: [0.224, 0.07] },
+    /* the push: the thumb's tip on the shell's base, the index folded away in front of the breech */
+    'scatter-push': { base: 'fist', i: [1.615, 1.062, 0.277], m: [0.994, 1.638, 0.615], td: [0.642, 0.364, 1.808], tc: [0.3, -1, 0], tj: [0.066, 0.001] },
+    /* the firing hand's thumb out on the top lever, the other fingers round the wrist of the stock */
+    'scatter-lever': { base: 'hold', i: [0.3, 0.4, 0.3], m: [1.15, 0.9, 0.6], td: [-0.259, 0.481, 0.38], tc: [1, 0, 0.2], tj: [0.851, 0.186] },
+    /* the pinch again, with the last shell: the other three fingers shut, empty */
+    'scatter-last': { base: 'fist', i: [0.554, 1.688, 0.906], m: [1.5, 1.65, 0.7], td: [0.312, 0.407, 1.538], tc: [0.3, -1, 0], tj: [0.224, 0.07] },
+    /* the index lifts to let the second shell by on its way up out of the fist */
+    'scatter-pass': { base: 'fist', i: [0.3, 0.5, 0.35], m: [1.3, 1.6, 0.7], td: [0.312, 0.407, 1.538], tc: [0.3, -1, 0], tj: [0.224, 0.07] },
+    /* a hand on the way: half shut, the thumb along the index */
+    'scatter-loose': { base: 'relax', i: [0.95, 1.05, 0.6], m: [1.05, 1.15, 0.65], td: [0.6, 0.35, 1.1], tc: [0.3, -1, 0], tj: [0.2, 0.2] },
+    /* and its push, the fingers folded in */
+    'scatter-end': { base: 'fist', i: [1.615, 1.062, 0.277], m: [1.5, 1.65, 0.7], td: [0.642, 0.364, 1.808], tc: [0.3, -1, 0], tj: [0.066, 0.001] }
   };
   const tx = new THREE.Vector3(), ty = new THREE.Vector3(), tz = new THREE.Vector3(), tm = new THREE.Matrix4();
   function shapeHand(model, side, d) {
@@ -62,8 +72,22 @@
     t2.node.rotation.set(0, sx * d.tj[0], 0);
     t3.node.rotation.set(0, sx * d.tj[1], 0);
   }
+  /* the two fired cases sit unseen inside the live shells: drawn only while they fly */
+  let unseen = false;
+  function hideSpent() {
+    if (unseen) return;
+    const m = SS.vm.models[SS.game.WEAPONS.findIndex((w) => w.id === 'shotgun')];
+    if (!m) return;
+    unseen = true;
+    for (const S of 'LR') {
+      const n = m.parts['spent' + S], fly = m.parts['flyZ' + S];
+      let on = true;
+      if (n && fly) Object.defineProperty(n.node, 'visible', { configurable: true, get: () => on && fly.v > 0, set: (v) => { on = v; } });
+    }
+  }
   let taught = null;
   function learn() {
+    hideSpent();
     const arms = SS.vm.arms, spec = arms && arms.spec;
     if (!spec || !spec.pose || taught === spec) return !!taught;
     const base = spec.pose;
@@ -77,36 +101,40 @@
     return true;
   }
   const own = (name, or) => (learn() ? name : or);
-  /* THE SHELL IN THE HAND (C15-02). The shell itself travels (parts feedL / feedR bring it from the belt to its chamber's line,
-     shellL / shellR push it home) and the hand rides on it with ONE grip: thumb on the near side, index and middle finger
-     over the far side, on the rear half, so the front half can enter the chamber. In hand space the shell lies along
-     +Y (forward = the thumb side) with the centre of its rim at NIPS. ROLL turns the hand round the shell, SWAY turns it
-     about its palm's normal (both found by search for a wrist in line with the arm and a palm clear of the action).
-     onShell(place): the hand's key when the rim is at `place`; HOME = slipped back, the thumb's tip on the shell's base for the last push.
-     BACK: how far out the shell still is when the fingers reach the breech face and slip back. */
-  const NIPS = new THREE.Vector3(0.0405, 0.0163, -0.0546), HOME = new THREE.Vector3(0.0465, 0.0425, -0.0357);
-  const ROLL = 1.84, SWAY = -0.03, TILT = 0.53, BACK = 0.0485;
+  /* THE SHELLS IN THE HAND (C16-03). The hand comes up from the belt ONCE, from the left and below, with two shells in a shut fist: one
+     between the thumb and the side of the index, nose forward, one lying across the palm under the other fingers. It rides on the empty
+     part 'load' (the rim of the shell in the pinch, in the barrels' space) with one fixed turn, and the shells' own tracks are the same
+     keys, so shell and fingers cannot part. When the first is home the second is drawn up out of the fist and tipped into the same pinch. */
+  const vec3 = (a) => new THREE.Vector3(a[0], a[1], a[2]);
+  /* in hand space (metres: palm side, thumb side, back toward the wrist): NIPS the rim in the pinch, HOME the same when the thumb's tip
+     pushes on it, STOWED the second one's rim in the fist, BORE the way a pinched shell points. Fitted together with the finger poses.
+     ROLL: the hand's turn round the bore (0: thumb to the right, palm down). BACK: how far out the shell still is when the index
+     reaches the breech and folds away, and the thumb does the rest. (SS.shotgunStow belongs to ROLL and BORE: a shell across the palm.) */
+  const ROLL = 0.55, BORE = vec3([0.035, -0.021, -0.819]).normalize(), BACK = 0.025, BORES = 0.028;
+  const NIPS = vec3([0.035, 0.0429, -0.0505]), STOWED = vec3([0.0209, 0.0185, -0.0361]), HOME = vec3([0.0359, 0.0435, -0.0489]);
   const QB = new THREE.Quaternion().setFromAxisAngle(X, TIP - OPEN);                       /* the open barrels in gun space */
-  const QH = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(
-    new THREE.Vector3(Math.cos(ROLL), Math.sin(ROLL), 0), new THREE.Vector3(0, 0, -1), new THREE.Vector3(-Math.sin(ROLL), Math.cos(ROLL), 0)))
-    .premultiply(QB).multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(SWAY, 0, TILT)));
-  const NIPROT = new THREE.Euler().setFromQuaternion(QH, 'YXZ').toArray().slice(0, 3);
-  /* (a 'part:' key starts from the middle of the shell's underside plus (0, -0.022, 0.008) in gun space) */
-  const onShell = (at) => {
-    const p = new THREE.Vector3(0, 0.0073, 0.0347).applyQuaternion(QB).sub(at.clone().applyQuaternion(QH));
-    return [p.x, p.y + 0.022, p.z - 0.008];
-  };
-  /* the same grip on a shell that is `v` (metres, in the barrels' own space) away from its seat, from the chamber's anchor: for the
-     way to the belt, while the part itself is still elsewhere */
-  const offSeat = (at, v) => new THREE.Vector3(v[0], v[1], v[2]).applyQuaternion(QB).sub(at.clone().applyQuaternion(QH)).toArray();
-  /* THE TOP LEVER: the firing hand climbs the wrist of the stock until the thumb lies on the lever's tail, then rolls it
-     to the right. (Palm places and turns measured on the tipped model: the thumb tip goes from the tail to 17 mm across.) */
+  const side = new THREE.Vector3(0, 1, 0).addScaledVector(BORE, -BORE.y).normalize(), out = new THREE.Vector3(Math.cos(ROLL), Math.sin(ROLL), 0), fwd = new THREE.Vector3(0, 0, -1);
+  const QL = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(out, fwd, out.clone().cross(fwd)))      /* the hand in the barrels' space */
+    .multiply(new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(side, BORE, side.clone().cross(BORE)).transpose()));
+  const QH = QB.clone().multiply(QL), NIPROT = new THREE.Euler().setFromQuaternion(QH, 'YXZ').toArray().slice(0, 3);
+  /* (a 'part:' key starts 4 mm over an empty part's own point plus (0, -0.022, 0.008) in gun space) */
+  const RIDE = new THREE.Vector3(0, -0.004, 0).applyQuaternion(QB).sub(NIPS.clone().applyQuaternion(QH)).add(new THREE.Vector3(0, 0.022, -0.008)).toArray();
+  /* SLIP: the pinch point when the thumb's tip has the rim; SECOND: the stowed shell's rim from the first one's (barrels' space) */
+  const SLIP = NIPS.clone().sub(HOME).applyQuaternion(QL).toArray(), SECOND = STOWED.clone().sub(NIPS).applyQuaternion(QL).toArray();
+  /* between the wood and the shells the wrist rolls over: k of the way from the hold on the open fore-end to the pinch */
+  const ROLLED = (k) => new THREE.Euler().setFromQuaternion(new THREE.Quaternion().setFromEuler(new THREE.Euler(...FORE(1), 'YXZ'))
+    .slerp(new THREE.Quaternion().setFromEuler(new THREE.Euler(...NIPROT, 'YXZ')), k), 'YXZ').toArray().slice(0, 3);
+  /* (a rim held at p of the hand instead of the pinch: how far from it, in the barrels' space) */
+  const inHand = (p) => vec3(p).sub(NIPS).applyQuaternion(QL).toArray();
+  const BELT = [-0.14, -0.135, 0.115];
+  /* THE TOP LEVER (C16-03): the firing hand slides up the wrist of the stock until the thumb's tip lies on the lever's tail, then rolls
+     it to the right and goes with it. Place and turn from the gripR anchor of the level gun, found by search together with the thumb:
+     its tip on the tail at both ends, the palm clear of the wood, the wrist in line with the arm. */
   const rest = 'rest';
-  const Q9 = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), TIP - 0.09);   /* (they were taken at a tip of 0.09) */
-  const W = (p) => new THREE.Vector3(p[0], p[1], p[2]).applyQuaternion(Q9).toArray();
-  const onLever = (t) => [t, 'gripR', W([0.010, 0.040, -0.036]), [TIP - 0.38, 0, -0.3], 'hold'];
-  const across = (t) => [t, 'gripR', W([0.010, 0.050, -0.046]), [TIP - 0.58, 0, -0.5], 'hold'];
-  const thumbLever = (at, to, dur) => [[0, rest], [Math.max(0.01, at - 0.12), rest], onLever(at), across(to), across(to + 0.13), [to + 0.36, rest], [dur, rest]];
+  const LEVER = [[0.0349, 0.004, -0.0314], [-0.118, 0.127, 0.177]], ACROSS = [[0.0411, 0.0061, -0.0273], [-0.133, -0.124, 0.159]];
+  const onLever = (t) => [t, 'gripR', V(LEVER[0]), T(LEVER[1]), own('scatter-lever', 'hold')];
+  const across = (t) => [t, 'gripR', V(ACROSS[0]), T(ACROSS[1]), own('scatter-lever', 'hold')];
+  const thumbLever = (at, to, dur) => [[0, rest], [Math.max(0.01, at - 0.15), rest], onLever(at - 0.035), onLever(at), across(to), across(to + 0.13), [to + 0.36, rest], [dur, rest]];
 
   /* ONE TRIGGER A BARREL (the optional fire track; an older viewmodel ignores it): the front one fires the first, then the
      index slides back to the rear one for the second */
@@ -132,14 +160,15 @@
 
   /* three beats: the flat of the action, a look into the chambers, snap it shut and roll it back to the shoulder */
   function lookOver() {
+    const LK = [0.44, 0.34, 0];
     const f = 'part:fore', HOLD = own('scatter-hold', 'hold');
     return {
       dur: 2.95,
       R: thumbLever(1.22, 1.34, 2.95),
       fingers: {},                      /* the thumb is placed by the hand keys above */
       gun: [[0, R, R], [0.42, [-0.072, 0.042, 0], [0.1, 0.72, 0.32]], [0.98, [-0.088, 0.062, -0.012], [0.25, 0.98, 0.6]],
-        [1.38, [-0.072, 0.08, -0.08], [0.28, 0.36, -0.36]], [1.74, [-0.064, 0.086, -0.074], [0.44, 0.24, -0.48]],
-        [2.0, [-0.076, 0.062, -0.082], [0.14, 0.3, -0.36], 'in'], [2.17, [-0.052, 0.1, -0.062], [0.52, 0.12, -0.12], 'out'],
+        [1.38, [-0.072, 0.08, -0.08], [0.28, LK[1], LK[2]]], [1.74, [-0.064, 0.086, -0.074], [LK[0], LK[1] - 0.1, LK[2] - 0.1]],
+        [2.0, [-0.076, 0.062, -0.082], [LK[0] - 0.3, LK[1] - 0.05, LK[2]], 'in'], [2.17, [-0.052, 0.1, -0.062], [LK[0] + 0.08, 0.12, -0.06], 'out'],
         [2.5, [-0.025, 0.045, -0.02], [0.06, -0.24, -0.62]], [2.95, R, R]],
       parts: {
         latch: [[0, 0], [1.22, 0], [1.34, 1], [1.62, 1], [1.8, 0]],
@@ -152,50 +181,69 @@
     };
   }
 
-  /* break it, the empties jump out, two shells from the belt one after the other, snap it shut with the wrists */
+  /* break it, the empties jump out, both shells from the belt in one hand, one after the other into the chambers, snap it shut */
   function reload(r) {
     const o = r.open, ej = r.eject, s1 = r.shell1, s2 = r.shell2, c = r.close, d = r.dur, mid = (s1 + s2) / 2;
-    const P = [-0.08, 0.034, -0.086], Q = [0.53, 0.39, 0.27], end = Math.min(c + 0.19, d - 0.08);
+    const P = [-0.12, 0.02, -0.05], Q = [0.85, -0.22, 0.35], end = Math.min(c + 0.19, d - 0.08);
+    const P0 = [-0.08, 0.034, -0.086], Q0 = [0.53, 0.39, 0.27];      /* the action breaks and shuts here; P, Q: the breech up to the eye, its mouth toward the left hand */
     const at = (dx, dy, dz) => [P[0] + dx, P[1] + dy, P[2] + dz], turn = (dx, dy, dz) => [Q[0] + dx, Q[1] + dy, Q[2] + dz];
-    const HOLD = own('scatter-hold', 'hold'), NIP = own('scatter-pinch', 'pinch'), SHOVE = own('scatter-push', 'pinch');
-    /* one shell: at the belt from b0 (in the hand, at the edge of the picture), in line with the bore at s - 0.13, half in at s - 0.08;
-       there the fingers slip back to the rim and push it home by s */
-    const GRIP = onShell(NIPS), PUSH = onShell(HOME), HALF = BACK / 0.07, THERE = 0.13, HALFAT = 0.08;
-    const b1 = s1 - 0.29, b2 = s2 - 0.28, F = SS.shotgunFeed, BELT = offSeat(NIPS, [F[0], F[1], F[2] + 0.07]);
+    const OP = [-0.05, 0.036, -0.05], OQ = [0.041, 0.36, 0.278];
+    const HOLD = own('scatter-hold', 'hold'), NIP = own('scatter-nip', 'pinch'), SHOVE = own('scatter-push', 'pinch'), LAST = own('scatter-last', 'pinch'), DONE = own('scatter-end', 'pinch'), PASS = own('scatter-pass', 'pinch'), LOOSE = own('scatter-loose', 'relax');
+    const WRAP = [0.5, 0.7, 0.5], b = s1 - 0.34, LINE = 0.21, HALF = 0.155, SET = 0.055;
+    /* where the hand's pinch is, from the left chamber (across, up, back), and the shells with it */
+    const push = (s, x) => [[s - SET, x + SLIP[0], SLIP[1], BACK + SLIP[2]], [s, x + SLIP[0], SLIP[1], SLIP[2] + 0.002]];
+    const way = [[b].concat(BELT), [s1 - LINE, 0, 0, 0.075], [s1 - HALF, 0, 0, BACK]].concat(push(s1, 0),
+      [[s1 + 0.045, SLIP[0] - 0.01, SLIP[1] - 0.006, 0.045], [s1 + 0.11, 0.008, -0.004, 0.08], [s1 + 0.17, BORES - 0.006, 0, 0.088], [s2 - LINE, BORES, 0, 0.075], [s2 - HALF, BORES, 0, BACK]], push(s2, BORES),
+      [[s2 + 0.04, BORES + SLIP[0] - 0.016, SLIP[1], SLIP[2] + 0.022], [s2 + 0.09, -0.042, -0.024, -0.012], [s2 + 0.165, -0.024, -0.044, -0.158]]);
+    const L1 = way.slice(0, 3).concat([[s1 - SET, 0, 0, BACK], [s1, 0, 0, 0]]);
+    /* (the second shell: in the curled fingers until the first is home, then lifted off the palm, drawn up out of them past the index, and tipped forward into the pinch) */
+    const stowed = (k) => [k[0], k[1] + SECOND[0], k[2] + SECOND[1], k[3] + SECOND[2]], DRAWN = inHand([0.039, 0.061, -0.047]), LIFT = inHand([0.0238, 0.0225, -0.0378]);
+    const L2 = way.slice(0, 5).map(stowed).concat([[s1 + 0.045, SLIP[0] - 0.01 + LIFT[0], SLIP[1] - 0.006 + LIFT[1], 0.045 + LIFT[2]], [s1 + 0.11, 0.008 + DRAWN[0], -0.004 + DRAWN[1], 0.08 + DRAWN[2]]], way.slice(7, 10), [[s2 - SET, BORES, 0, BACK], [s2, BORES, 0, 0]]);
+    const trk = (list, n, less, unit) => (list === way ? [] : [[0, 0], [b - 0.001, 0]]).concat(list.map((k) => [k[0], (k[n] - less) / unit]));
+    const ride = (t, pose) => [t, 'part:load', RIDE, NIPROT, pose];
     const L = [[0, 'rest'], [o * 0.55, 'part:fore', FORE_AT(0), FORE(0), HOLD], [o + 0.16, 'part:fore', FORE_AT(1), FORE(1), HOLD],
-      [ej - 0.07, 'part:fore', FORE_AT(1), FORE(1), HOLD]];
-    const feed = (n, b0, s) => L.push([b0, 'chamber' + n, BELT, NIPROT, NIP], [b0 + 0.001, 'part:shell' + n, GRIP, NIPROT, NIP],
-      [s - HALFAT, 'part:shell' + n, GRIP, NIPROT, NIP], [s - 0.045, 'part:shell' + n, PUSH, NIPROT, SHOVE], [s, 'part:shell' + n, PUSH, NIPROT, SHOVE],
-      [s + 0.03, 'chamber' + n, offSeat(HOME, [-0.015, -0.004, 0.022]), NIPROT, SHOVE]);
-    feed('L', b1, s1);
-    feed('R', b2, s2);
-    /* out to the left and down, clear of the action, then round to the fore-end */
-    L.push([s2 + 0.092, 'chamberL', offSeat(HOME, [-0.055, -0.03, -0.035]), NIPROT, NIP], [s2 + 0.195, 'part:fore', FORE_AT(1, [-0.025, -0.025, 0.028]), FORE(1), 'relax'],
-      [c - 0.09, 'part:fore', FORE_AT(1), FORE(1), HOLD], [c + 0.01, 'part:fore', FORE_AT(0), FORE(0), HOLD], [end, 'rest'], [d, 'rest']);
-    const out = (s) => [[0, 0], [ej - 0.05, 0], [ej + 0.05, 1], [s - THERE, 1], [s - HALFAT, HALF], [s - 0.045, HALF], [s, 0]];
-    const bring = (b0, s) => [[0, 0], [ej + 0.055, 0], [ej + 0.06, 1], [b0, 1], [s - THERE, 0]];
+      [ej - 0.1, 'part:fore', FORE_AT(1), FORE(1), HOLD],
+      /* down to the belt: the fingers shut as they leave the wood, the wrist already turning */
+      [ej - 0.05, 'part:fore', FORE_AT(1, new THREE.Vector3(0.012, -0.042, 0.014).applyAxisAngle(X, -OPEN).toArray()), ROLLED(0), HOLD],
+      [ej + 0.025, 'part:fore', FORE_AT(1, new THREE.Vector3(-0.1, -0.09, 0.14).applyAxisAngle(X, -OPEN).toArray()), ROLLED(0.75), LAST],
+      ride(b, NIP), ride(s1 - HALF, NIP), ride(s1 - SET, SHOVE), ride(s1 + 0.005, SHOVE), ride(s1 + 0.045, PASS), ride(s1 + 0.1, PASS), ride(s1 + 0.17, LAST), ride(s2 - HALF, LAST), ride(s2 - SET, DONE), ride(s2 + 0.04, DONE), [s2 + 0.09, 'part:load', RIDE, ROLLED(0.95), LAST], [s2 + 0.165, 'part:load', RIDE, ROLLED(0.35), LAST],
+      [s2 + 0.24, 'part:fore', FORE_AT(1, [0.01, -0.036, 0.022]), FORE(1), LOOSE],
+      [c - 0.07, 'part:fore', FORE_AT(1), FORE(1), HOLD], [c + 0.01, 'part:fore', FORE_AT(0), FORE(0), HOLD], [end, 'rest'], [d, 'rest']];
+    /* a fired case: started out by the extractor as the barrels drop, then thrown back, over the stock and away to the right */
+    const thrown = (S, t, k, parts) => {
+      parts['flyZ' + S] = [[0, 0], [t - 0.001, 0], [t, 0.09], [t + 0.07, 0.75], [t + 0.38, 1.1 * k]];
+      parts['flyX' + S] = [[0, 0], [t + 0.02, 0], [t + 0.12, 0.7 * k], [t + 0.38, 3.9 * k]];
+      parts['flyY' + S] = [[0, 0], [t + 0.02, 0], [t + 0.1, 0.16 * k], [t + 0.16, 0.16 * k], [t + 0.38, -2.4]];
+      parts['spent' + S] = [[0, 0], [t + 0.05, 0, 'linear'], [t + 0.38, -5.5 * k], [d, -5.5 * k]];
+    };
+    const kick = [[0, 0], [o + 0.08, 0], [o + 0.18, 0.09], [ej, 0.09], [ej + 0.02, 0]];
+    const parts = {
+      latch: [[0, 0], [o - 0.06, 0], [o + 0.02, 1], [o + 0.18, 1], [ej, 0]],
+      barrels: [[0, 0], [o + 0.02, 0], [o + 0.18, 1], [c - 0.08, 1, 'in'], [c, 0]],
+      stow: [[0, 0], [b - 0.01, 0], [b - 0.005, 1], [s1 + 0.07, 1], [s1 + 0.165, 0]],
+      loadX: trk(way, 1, 0, 0.1), loadY: trk(way, 2, 0, 0.1), load: trk(way, 3, 0, 0.07),
+      alongXL: trk(L1, 1, 0, 0.1), alongYL: trk(L1, 2, 0, 0.1), shellL: kick.concat(trk(L1, 3, 0, 0.07).slice(1)),
+      alongXR: trk(L2, 1, BORES, 0.1), alongYR: trk(L2, 2, 0, 0.1), shellR: kick, alongZR: trk(L2, 3, 0, 0.07)
+    };
+    thrown('L', ej, 0.92, parts);
+    thrown('R', ej + 0.014, 1.08, parts);
     return {
       dur: d,
-      R: thumbLever(o - 0.09, o + 0.01, d),
-      fingers: {},
+      R: thumbLever(o - 0.06, o + 0.02, d),
+      /* the firing index, straight along the frame at the lever, closes round the grip while the gun stands on end */
+      fingers: { R: { i: [[0, 'grip'], [ej - 0.05, 'grip'], [ej + 0.14, WRAP], [c - 0.12, WRAP], [c + 0.05, 'grip'], [d, 'grip']] } },
       /* first the gun stays nearly level, its top to the eye, so the thumb is seen on the lever; then it falls into the pose */
-      gun: [[0, R, R], [o - 0.04, [-0.03, 0.035, -0.04], [-0.04, 0.05, 0.22]], [o + 0.03, [-0.033, 0.038, -0.042], [-0.03, 0.06, 0.24]],
-        [o + 0.18, at(0, -0.022, 0.006), turn(-0.14, 0, 0.03)],
-        /* the ejectors throw toward the eye: hold the breech low and well out as they go, so the empties stay small */
-        [ej - 0.02, at(0.012, -0.014, -0.052), turn(0.14, 0, -0.03)], [ej + 0.12, at(0.012, -0.022, -0.05), Q], [ej + 0.26, P, Q],
-        [s1 - 0.09, P, Q], [s1 + 0.02, at(0.006, -0.01, -0.008), turn(-0.05, 0.02, 0.04)], [mid, P, Q],
-        [s2 - 0.09, P, Q], [s2 + 0.02, at(0.006, -0.01, -0.008), turn(-0.05, 0.02, 0.04)],
-        [c - 0.13, at(0, -0.028, -0.004), turn(-0.18, -0.02, 0.08), 'in'],
-        [c + 0.04, at(0.012, 0.02, 0.012), turn(0.16, -0.14, 0.15), 'out'],
-        [end, at(0.03, -0.02, 0.028), turn(-0.22, -0.2, 0.34)], [d, R, R]],
-      parts: {
-        latch: [[0, 0], [o - 0.09, 0], [o + 0.01, 1], [o + 0.18, 1], [ej, 0]],
-        barrels: [[0, 0], [o + 0.02, 0], [o + 0.18, 1], [c - 0.11, 1, 'in'], [c, 0]],
-        shellL: out(s1), shellR: out(s2), feedL: bring(b1, s1), feedR: bring(b2, s2)
-      },
-      hide: { shellL: [ej + 0.05, b1], shellR: [ej + 0.05, b2] },
+      gun: [[0, R, R], [o - 0.07, OP, OQ], [o + 0.02, OP, OQ],
+        [o + 0.18, [P0[0], P0[1] - 0.022, P0[2] + 0.006], [Q0[0] - 0.14, Q0[1], Q0[2] + 0.03]],
+        [ej + 0.06, at(0.004, 0.004, -0.014), turn(0.05, 0.05, 0)], [ej + 0.2, P, Q],
+        [s1 - 0.09, P, Q], [s1 + 0.02, at(0.004, 0.003, -0.012), turn(0.05, -0.02, -0.03)], [mid, P, Q],
+        [s2 - 0.09, P, Q], [s2 + 0.02, at(0.004, 0.003, -0.012), turn(0.05, -0.02, -0.03)],
+        [c - 0.12, [P0[0], P0[1] - 0.028, P0[2] - 0.004], [Q0[0] - 0.18, Q0[1] - 0.02, Q0[2] + 0.08], 'in'],
+        [c + 0.04, [P0[0] + 0.012, P0[1] + 0.02, P0[2] + 0.012], [Q0[0] + 0.16, Q0[1] - 0.14, Q0[2] + 0.15], 'out'],
+        [end, [P0[0] + 0.03, P0[1] - 0.02, P0[2] + 0.028], [Q0[0] - 0.22, Q0[1] - 0.2, Q0[2] + 0.34]], [d, R, R]],
+      parts,
+      hide: { shellL: [ej, b], shellR: [ej + 0.014, b], spentL: [ej + 0.38, d], spentR: [ej + 0.394, d] },
       carry: {},                        /* (nothing is glued to the hand; the viewmodel keeps the breech in the picture when this is here) */
-      ev: [[ej + 0.05, 'shell', 'shellL'], [ej + 0.05, 'shell', 'shellR']],
       L
     };
   }

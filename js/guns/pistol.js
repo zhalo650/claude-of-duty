@@ -167,7 +167,9 @@ SS.kit.register('pistol', function (k, K) {
   }
 
   /* ---------- magazine ---------- */
-  const mag = k.part('mag', 0, -0.04, 0.015);
+  /* (`magrise` and `magswing` have nothing of their own: they carry the magazine, so that a fresh one comes up from below and is
+     held tilted beside the gun before it swings under the well, and does not only slide along the line of the grip) */
+  const rise = k.part('magrise', 0, -0.04, 0.015), swing = rise.part('magswing', 0, 0, 0), mag = swing.part('mag', 0, 0, 0);
   const my = -0.04, mf = -0.015;
   side(mag, steel, [[-0.021, -0.002], [0.016, -0.004], [0.001, -0.0765], [-0.041, -0.0765]], 0.021, 0.0016, null, 0, my, mf);
   for (const s of [-1, 1]) for (let i = 0; i < 5; i++) mag.tubeX(black, 0.0017, 0.0017, 0.0004, s * 0.0106, -0.018 - i * 0.011 - my, -0.012 + i * 0.0032, 10);
@@ -208,6 +210,8 @@ SS.kit.register('pistol', function (k, K) {
     },
     parts: {
       slide: { kit: slide, move: [0, 0, 0.045] },
+      magrise: { kit: rise, move: [-0.02, -0.17, 0.02] },
+      magswing: { kit: swing, move: [-0.115, -0.03, 0.01], rot: [0.5, 0.05, -0.1] },
       mag: { kit: mag, move: [0, -0.134, 0.041] },
       catch: { kit: cat, rot: [-0.15, 0, 0] },
       hammer: { kit: ham, rot: [1.1, 0, 0] },

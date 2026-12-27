@@ -14,163 +14,270 @@
    The hand follows its target every frame (so it rides the moving part) and eases between keys. */
 (function () {
   const SS = window.SS, R = [0, 0, 0], U = undefined;
-  /* palm under the magazine's base plate, fingers wrapping up its front */
-  const UNDER = [0.1, -0.5, 1.2];
-  /* the same hold turned 26 degrees about the magazine, for carrying it low: the hand stays in line with its forearm (C15-05) */
-  const LOW = [0.516, -0.682, 1.143], LOWAT = [0.0074, 0, -0.0148];
-  /* over the top of the slide's rear: the hand from 'part:slide', in gun space */
-  const RACK = [-0.076, 0.048, 0.05], RACKQ = [0.325, -1.014, -1.172];
-  const CURLED = [0.28, -0.5, 0.6];          /* off the gun: knuckles out, fingers curled, never an open palm */
+  /* THE RACK (C16-01): the hand comes from behind and the left, thumb on the slide's right side, the bent index on its left, the
+     palm behind the rear sight: the whole front of the slide stays in view. From 'part:slide', in gun space (found by search:
+     both digits on the metal, nothing in it, the wrist in line with the forearm while the gun stands muzzle up) */
+  const RACK = [-0.048, 0.0948, 0.0677], RACKQ = [-0.165, -0.307, -1.63];
   const add3 = (a, x, y, z) => [a[0] + x, a[1] + y, a[2] + z];
   /* the firing hand keeps its fit but lays the index finger along the frame while the gun is being handled */
   const offTrigger = (from, to, d) => [[0, 'rest'], [from, 'rest', U, U, 'rivet-grip'], [to, 'rest', U, U, 'rivet-grip'], [d, 'rest']];
 
-  /* BOTH RELOADS. The support hand leaves as the firing thumb drops the old magazine, meets the fresh one at the bottom edge of
-     the picture, brings it up the line of the grip, lines it up, and drives it home with the palm on the rules' own magIn.
-     Empty: the same hand then goes over the slide, pinches its rear, pulls and lets go on the rules' rack. */
+  /* ---------- the magazine in the hand (C16-01) ----------
+     The fresh magazine rides in js/guns/pistol.js on two carriers: `magrise` 1..0 (up from under the picture) and `magswing` 1..0
+     (held tilted beside the gun, then under the well). The hand is told where to be FROM the magazine, turn for turn, so the
+     fingers stay on it all the way. GRASP: the palm on its left side, fingers round the front, thumb round the back, the top half
+     and the round in plain view. (Found by search on the shapes: every finger, the
+     thumb and the palm touch, nothing is inside, the wrist runs on into the forearm.) */
+  const SWING = { move: [-0.115, -0.03, 0.01], rot: [0.5, 0.05, -0.1] };            /* (the carrier's own numbers) */
+  const GRASP = new THREE.Vector3(-0.0354, -0.0032, -0.0032), HERO = 0.1, UNDERWELL = 0.66;       /* from the middle of the base plate */
+  const turnTo = (z, x) => {                              /* a hand by the way its wrist points and its palm looks (gun space) */
+    const Z = new THREE.Vector3(z[0], z[1], z[2]).normalize(), X = new THREE.Vector3(x[0], x[1], x[2]);
+    X.addScaledVector(Z, -X.dot(Z)).normalize();
+    return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(X, new THREE.Vector3().crossVectors(Z, X), Z));
+  };
+  const GRASPQ = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.4814, -0.1771, 0.092, 'YXZ'));
+  const eul = (q) => { const e = new THREE.Euler().setFromQuaternion(q, 'YXZ'); return [e.x, e.y, e.z]; };
+  const inout = (k) => k * k * k * (k * (k * 6 - 15) + 10);
+  /* the hand on a magazine that is `s` of the way out to the side */
+  function onMag(t, s, pose) {
+    const sw = new THREE.Quaternion().setFromEuler(new THREE.Euler(SWING.rot[0] * s, SWING.rot[1] * s, SWING.rot[2] * s));
+    const at = GRASP.clone().applyQuaternion(sw), q = sw.multiply(GRASPQ);
+    return [t, 'mag', [at.x, at.y + 0.022, at.z - 0.008], eul(q), pose || 'rivet-mag', 'linear'];      /* (the target sits 22 mm under the plate) */
+  }
+  /* the hand goes with a magazine that swings from s0 to s1 (its own key is eased 'inout') */
+  const swingKeys = (L, t0, t1, s0, s1) => { for (let i = 0; i <= 7; i++) L.push(onMag(t0 + (t1 - t0) * i / 7, s0 + (s1 - s0) * inout(i / 7))); };
+  const PALMUP = eul(turnTo([-0.5, -0.35, 0.75], [0.15, 1, 0])), PALMAT = [-0.004, 0.0015, -0.016];        /* the palm under the base plate: the push */
+
+  /* the hand where it held the slide at `v`, told from the fixed sight anchor: where it is once it has let go */
+  const offSlide = (v, x, y, z) => [RACK[0] + x, RACK[1] - 0.0618 + y, RACK[2] - 0.0737 + 0.045 * v + z];
+  /* the two places the gun is worked at, both close: left side to the eye (magazine), and muzzle up to the right, port side to the eye (slide) */
+  const P = [-0.06, 0.092, 0.055], Q = [0.42, 0.38, -0.4], P2 = [-0.075, 0.095, 0.08], Q2 = [0.66, -0.08, 0.83];
+
+  /* on its way to the slide the support hand goes round the left of the gun (camera space), already turned as it will take hold */
+  const ASIDE = [-0.13, -0.115, -0.31], ASIDEQ = [0.62, -0.46, -0.95], SIDE2 = [-0.115, -0.1, -0.31];
+
+  /* BOTH RELOADS. The gun comes up close, muzzle up and turned side on. The firing thumb drops the old magazine while the support
+     hand goes down for the next; that one comes up in its fingers, is held beside the gun for a moment with its top round in view,
+     swings under the well, goes in, and the palm drives it home on the rules' own magIn. With rounds left: back to the grip.
+     Empty: the gun turns muzzle up the other way, the hand takes the rear of the slide between thumb and index from behind, draws
+     it off its catch and lets go on the rules' rack. */
   function reload(r, empty) {
-    const d = r.dur, mo = r.magOut, mi = r.magIn, rk = r.rack;
-    const P = [-0.07, 0.094, -0.035], Q = [0.24, 0.3, -0.55];          /* gun up and canted: the well faces the incoming hand */
-    const out = mo + 0.07, got = mo + 0.17;                            /* old one clear; new one in the hand */
+    const d = r.dur, mo = r.magOut, mi = r.magIn, rk = r.rack, u = mo / 0.22;
+    const out = mo + 0.06 * u, up = mo + 0.082 * u, hero = mo + 0.225 * u, go = mo + 0.275 * u, well = mi - 0.125 * u;
     const a = {
       dur: d,
-      gun: [[0, R, R], [mo * 0.8, P, Q],
-        [mo + 0.02, [P[0] + 0.006, P[1] - 0.008, P[2]], [Q[0] - 0.05, Q[1] + 0.06, Q[2] + 0.14]],          /* flick as the old one goes */
-        [got + 0.04, [P[0], P[1] + 0.004, P[2]], Q],
-        [mi - 0.09, [P[0] - 0.008, P[1] - 0.004, P[2] + 0.006], [Q[0] + 0.04, Q[1] - 0.03, Q[2] - 0.08]],  /* tips to meet it */
-        [mi + 0.035, [P[0] + 0.004, P[1] + 0.02, P[2] - 0.004], [Q[0] + 0.13, Q[1], Q[2] + 0.04]],         /* the slap lifts it */
-        [mi + 0.14, [P[0], P[1] - 0.004, P[2]], [Q[0] - 0.02, Q[1], Q[2]]]],
-      parts: { mag: [[0, 0], [mo - 0.04, 0], [out, 1], [got, 1.12], [mi - 0.17, 0.62], [mi - 0.08, 0.48], [mi + 0.015, 0]] },
-      hide: { mag: [out, got] },
+      gun: [[0, R, R], [mo * 0.85, P, Q],
+        [mo + 0.03, [P[0] + 0.006, P[1] - 0.01, P[2]], [Q[0] - 0.07, Q[1] + 0.05, Q[2] + 0.16]],              /* flick as the old one goes */
+        [hero, [P[0] + 0.004, P[1] + 0.004, P[2]], [Q[0], Q[1] + 0.03, Q[2] + 0.02]],
+        [well, [P[0] - 0.008, P[1] + 0.002, P[2] + 0.004], [Q[0] + 0.05, Q[1] - 0.02, Q[2] - 0.08]],          /* tips to meet it */
+        [mi - 0.01, [P[0] - 0.006, P[1] - 0.004, P[2] + 0.004], [Q[0] + 0.03, Q[1] - 0.02, Q[2] - 0.08]],
+        [mi + 0.045, [P[0] + 0.004, P[1] + 0.02, P[2] - 0.004], [Q[0] + 0.13, Q[1], Q[2] + 0.03]],           /* the push lifts it */
+        [mi + 0.13, [P[0], P[1] + 0.002, P[2]], [Q[0] + 0.02, Q[1], Q[2]]]],
+      parts: {
+        magrise: [[0, 0], [out, 0], [out + 0.012, 1], [up, 1], [hero, 0], [d, 0]],
+        magswing: [[0, 0], [out, 0], [out + 0.012, 1], [go, 1, 'inout'], [well, 0], [d, 0]],
+        mag: [[0, 0], [mo - 0.04, 0], [out, 1], [out + 0.012, HERO], [go, HERO, 'inout'], [well - 0.012, UNDERWELL], [mi - 0.07 * u, 0.42], [mi + 0.012, 0]]
+      },
+      hide: { mag: [out, up] },
       ev: [[out, 'drop', 'mag']],
-      L: [[0, 'rest'],
-        [mo * 0.75, 'mag', [-0.05, -0.085, 0.02], [0.639, -0.487, 0.636], 'hold'],          /* peels off the grip and goes down for the next */
-        [got, 'mag', LOWAT, LOW, 'hold'],
-        [mi - 0.17, 'mag', LOWAT, LOW, 'hold'],
-        [mi - 0.08, 'mag', [0.0, -0.014, -0.005], [0.31, -0.59, 1.17], 'hold'],                     /* lined up, the palm draws back a touch */
-        [mi + 0.02, 'mag', [0, 0.003, 0], [0.18, -0.5, 1.15], 'relax']],               /* and drives it home */
+      L: [[0, 'rest'], [0.02, 'rest', U, U, 'relax'], [up - 0.03, 'away', [-0.186, -0.247, -0.313], [1.044, -0.611, -1.216], 'rivet-mag'], [up - 0.014, 'away', [-0.186, -0.247, -0.313], [1.044, -0.611, -1.216], 'rivet-mag']],
       R: offTrigger(0.1, d - 0.12, d)
     };
+    a.L.push(onMag(up, 1), onMag(hero, 1));
+    swingKeys(a.L, go, well, 1, 0);
+    a.L.push(onMag(mi - 0.074 * u, 0),                                                    /* the fingers open at the lip, the palm goes under */
+      [mi + 0.012, 'mag', PALMAT, PALMUP, 'rivet-heel'], [mi + 0.035, 'mag', PALMAT, PALMUP, 'rivet-heel']);
     if (!empty) {
-      a.gun.push([mi + 0.27, [P[0] * 0.75, P[1] * 0.7, P[2] * 0.7], [0.1, 0.34, -0.3]],
-        [d - 0.1, [0.004, -0.008, 0.004], [-0.04, -0.02, 0.05]], [d, R, R]);
-      a.L.push([mi + 0.12, 'mag', [-0.014, -0.028, 0.008], [0.2, -0.55, 1.1], 'hold'], [d - 0.06, 'rest']);
-    } else {
-      /* THE RACK (C15-05): the hand comes over the top from the left, lays the thumb on the left serrations and the bent index
-         on the right ones, draws the locked slide the last few millimetres off its catch while the gun is pushed forward out of
-         the hand, and lets go on the rules' rack: the slide runs home and the hand flicks back. */
-      const q2 = [0.3, 0.3, 0.0], p2 = [-0.07, 0.03, -0.03], PULL = 1.1;
-      a.gun.push([rk - 0.23, p2, q2], [rk - 0.1, p2, q2], [rk - 0.01, [p2[0] + 0.002, p2[1] + 0.002, p2[2] - 0.012], [q2[0] - 0.05, q2[1], q2[2]]],
-        [rk + 0.06, [p2[0] + 0.004, p2[1] - 0.008, p2[2] - 0.006], [q2[0] - 0.12, q2[1] - 0.03, q2[2] + 0.04]],   /* the slide slams forward */
-        [rk + 0.19, [p2[0] * 0.6, p2[1] * 0.75, p2[2] * 0.7], [0.08, 0.16, -0.05]],
+      a.gun.push([mi + 0.27 * u, [P[0] * 0.75, P[1] * 0.6, P[2] * 0.7], [0.12, 0.3, -0.24]],
         [d - 0.09, [0.004, -0.008, 0.004], [-0.04, -0.02, 0.05]], [d, R, R]);
+      a.L.push([mi + 0.15 * u, 'mag', [-0.03, -0.022, 0.012], [0.6, -0.7, 0.8], 'relax'], [d - 0.05, 'rest']);
+    } else {
+      const p2 = P2, q2 = Q2, PULL = 1.16;
+      a.gun.push([rk - 0.19 * u, p2, q2], [rk - 0.1 * u, p2, q2], [rk - 0.012, [p2[0] + 0.004, p2[1] + 0.006, p2[2] - 0.016], [q2[0] - 0.05, q2[1], q2[2]]],
+        [rk + 0.05, [p2[0] + 0.006, p2[1] - 0.012, p2[2] - 0.026], [q2[0] - 0.19, q2[1] + 0.03, q2[2] + 0.06]],   /* the slide slams forward */
+        [rk + 0.17 * u, [p2[0] * 0.6, p2[1] * 0.7, p2[2] * 0.5], [0.24, -0.1, -0.1]],
+        [d - 0.08, [0.004, -0.008, 0.004], [-0.04, -0.02, 0.05]], [d, R, R]);
       /* (the same spot, told from the slide while the hand rides it and from the fixed sight anchor once it has let go) */
-      const free = (x, y, z) => [RACK[0] + x, RACK[1] - 0.0618 + y, RACK[2] - 0.0692 + 0.045 * PULL + z];
-      a.L.push([mi + 0.12, 'mag', [-0.052, 0.03, 0.012], CURLED, 'relax'],
-        [rk - 0.2, 'part:slide', add3(RACK, -0.01, 0.026, 0.004), RACKQ, 'relax'],
-        [rk - 0.13, 'part:slide', RACK, RACKQ, 'rivet-rack'],
+      const free = (x, y, z) => offSlide(PULL, x, y, z);
+      a.L.push([rk - 0.285 * u, 'away', ASIDE, ASIDEQ, 'rivet-loose'],                                      /* out round the left, never across the gun */
+        [rk - 0.185 * u, 'part:slide', add3(RACK, -0.022, 0.012, 0.022), RACKQ, 'rivet-reach'],
+        [rk - 0.145 * u, 'part:slide', RACK, RACKQ, 'rivet-rack'],
         [rk - 0.012, 'part:slide', RACK, RACKQ, 'rivet-rack'],
         [rk, 'sight', free(0, 0, 0), RACKQ, 'rivet-rack'],
-        [rk + 0.06, 'sight', free(-0.02, 0.026, 0.03), RACKQ, 'open'],
+        [rk + 0.05, 'sight', free(-0.014, 0.014, 0.032), RACKQ, 'rivet-reach'],
+        [rk + 0.18 * u, 'gripL', [-0.075, -0.02, 0.06], [0.3, -0.2, -0.2], 'rivet-loose'],              /* down and round the left of the gun */
         [d - 0.04, 'rest']);
-      a.parts.slide = [[0, 1], [rk - 0.1, 1], [rk - 0.012, PULL], [rk + 0.008, PULL], [rk + 0.055, 0]];
+      a.parts.slide = [[0, 1], [rk - 0.1 * u, 1], [rk - 0.012, PULL], [rk + 0.006, PULL], [rk + 0.05, 0]];
       a.parts.catch = [[0, 1], [rk - 0.05, 1], [rk - 0.02, 0]];
     }
     return a;
   }
 
-  /* THE LOOK-OVER, three beats. 1: both wrists roll the pistol to show its left side, fingers wrapped. 2: the support hand
-     lets go and the firing wrist turns it over to the ejection port side. 3: the support hand takes the base plate, draws the
-     magazine half out to see the rounds, slaps it home; the wrist flips it back up to ready. */
+  /* THE LOOK-OVER, three beats, close to the eye. 1: the firing wrist turns the pistol side on, the support hand lets go. 2: muzzle
+     up, port side to the eye: thumb and index take the slide, draw it back a third to show the round in the chamber, and let it
+     home. 3: turned back, the magazine drops into the hand, is held up beside the gun to see the rounds, goes in and is driven
+     home; back to the grip. */
   function inspect() {
-    return {
+    const OPEN = 0.42, side = { mag: [[0, 0], [1.76, 0], [1.86, 0.5], [1.9, 0.52, 'inout'], [2.08, HERO], [2.26, HERO, 'inout'], [2.41, UNDERWELL], [2.465, 0.42], [2.545, 0]],
+      magswing: [[0, 0], [1.9, 0, 'inout'], [2.1, 1], [2.24, 1, 'inout'], [2.42, 0], [2.9, 0]] };
+    const parts = Object.assign({ slide: [[0, 0], [1.09, 0], [1.22, OPEN], [1.4, OPEN], [1.41, OPEN], [1.45, 0]] }, side);
+    const a = {
       dur: 2.9,
       gun: [[0, R, R],
-        [0.16, [0.004, -0.008, 0.006], [-0.05, -0.08, 0.08]],                          /* gathers itself */
-        [0.55, [-0.075, 0.052, 0.0], [0.12, 0.78, 0.34]],
-        [0.9, [-0.082, 0.062, 0.006], [0.19, 0.98, 0.16]],
-        [1.3, [-0.062, 0.068, 0.0], [0.4, -0.5, 0.55]],                                /* turns over: muzzle up, port side to the eye */
-        [1.64, [-0.067, 0.076, 0.0], [0.45, -0.7, 0.7]],
-        [1.98, [-0.08, 0.075, -0.028], [0.32, 0.3, -0.66]],
-        [2.22, [-0.078, 0.07, -0.026], [0.36, 0.38, -0.52]],
-        [2.38, [-0.074, 0.09, -0.028], [0.44, 0.32, -0.48]],                           /* the slap */
-        [2.6, [-0.022, 0.026, -0.004], [-0.1, -0.06, 0.2]],                            /* flip back */
-        [2.76, [0.004, -0.008, 0.004], [0.05, 0.015, -0.05]],
+        [0.12, [0.004, -0.008, 0.006], [-0.05, -0.08, 0.08]],                          /* gathers itself */
+        [0.46, [-0.075, 0.07, 0.05], [0.26, 0.72, 0.02]],
+        [0.68, [-0.08, 0.078, 0.055], [0.33, 0.84, -0.08]],                             /* the left side */
+        [1.0, P2, Q2],                                                                 /* turns over: muzzle up, port side to the eye */
+        [1.08, P2, Q2], [1.21, [P2[0] + 0.003, P2[1] + 0.005, P2[2] - 0.012], [Q2[0] - 0.04, Q2[1], Q2[2] + 0.05]],
+        [1.4, [P2[0], P2[1] + 0.004, P2[2] - 0.008], [Q2[0] - 0.02, Q2[1] - 0.05, Q2[2] + 0.09]],
+        [1.47, [P2[0] + 0.004, P2[1] - 0.008, P2[2] - 0.016], [Q2[0] - 0.14, Q2[1] + 0.02, Q2[2] + 0.03]],   /* the slide goes home */
+        [1.74, P, Q],
+        [1.87, [P[0] + 0.004, P[1] - 0.006, P[2]], [Q[0] - 0.05, Q[1] + 0.04, Q[2] + 0.08]],
+        [2.16, [P[0] + 0.006, P[1] + 0.004, P[2]], [Q[0], Q[1] + 0.06, Q[2] + 0.04]],
+        [2.42, [P[0] - 0.008, P[1] + 0.002, P[2] + 0.004], [Q[0] + 0.05, Q[1] - 0.02, Q[2] - 0.08]],
+        [2.52, [P[0] - 0.006, P[1] - 0.004, P[2] + 0.004], [Q[0] + 0.03, Q[1] - 0.02, Q[2] - 0.08]],
+        [2.57, [P[0] + 0.004, P[1] + 0.02, P[2] - 0.004], [Q[0] + 0.13, Q[1], Q[2] + 0.02]],                   /* the push */
+        [2.68, [-0.03, 0.044, 0.02], [0.14, 0.2, -0.18]],
+        [2.82, [0.003, -0.006, 0.004], [-0.03, -0.01, 0.03]],
         [2.9, R, R]],
-      parts: { mag: [[0, 0], [1.93, 0], [2.14, 0.5], [2.25, 0.56], [2.37, 0]] },
-      L: [[0, 'rest'], [1.0, 'rest'],
-        [1.3, 'gripL', [-0.07, -0.07, 0.03], CURLED, 'hold'],                 /* lets go and drops clear of the turning gun */
-        [1.58, 'away', [-0.1, -0.2, -0.38], [0.35, -0.5, 0.5], 'hold'],
-        [1.76, 'mag', [-0.035, -0.05, 0.0], CURLED, 'hold'],
-        [1.91, 'mag', LOWAT, LOW, 'hold'],
-        [2.25, 'mag', LOWAT, LOW, 'hold'],
-        [2.31, 'mag', [-0.004, -0.02, 0.004], UNDER, 'hold'],
-        [2.39, 'mag', [0, 0.003, 0], [0.18, -0.5, 1.15], 'relax'],
-        [2.55, 'mag', [-0.025, -0.035, 0.01], CURLED, 'hold'],
-        [2.82, 'rest']],
+      /* (a pistol whose slide stands open on an empty magazine keeps it open) */
+      get parts() { const G = SS.game; return G && G.ws && G.ws.slideLocked ? side : parts; },
+      L: [[0, 'rest'], [0.05, 'rest', U, U, 'relax'],
+        [0.46, 'away', [-0.15, -0.2, -0.36], [0.55, -0.5, -0.7], 'rivet-loose'],              /* lets go and waits low on the left */
+        [0.62, 'away', [-0.155, -0.195, -0.36], [0.5, -0.5, -0.75], 'rivet-loose'],
+        [0.84, 'away', ASIDE, ASIDEQ, 'rivet-loose'],
+        [0.98, 'part:slide', add3(RACK, -0.022, 0.012, 0.022), RACKQ, 'rivet-reach'],
+        [1.06, 'part:slide', RACK, RACKQ, 'rivet-rack'],
+        [1.4, 'part:slide', RACK, RACKQ, 'rivet-rack'],
+        [1.41, 'sight', offSlide(OPEN, 0, 0, 0), RACKQ, 'rivet-rack'],
+        [1.46, 'sight', offSlide(OPEN, -0.012, 0.008, 0.028), RACKQ, 'rivet-reach'],
+        [1.62, 'gripL', [-0.09, -0.07, 0.07], [0.45, -0.3, -0.3], 'rivet-loose'],
+        onMag(1.86, 0)],
       R: offTrigger(0.2, 2.65, 2.9)
     };
+    swingKeys(a.L, 1.9, 2.1, 0, 1);
+    swingKeys(a.L, 2.24, 2.42, 1, 0);
+    a.L.push(onMag(2.465, 0), [2.545, 'mag', PALMAT, PALMUP, 'rivet-heel'], [2.57, 'mag', PALMAT, PALMUP, 'rivet-heel'], [2.84, 'rest']);
+    return a;
   }
 
   /* ================= THE TWIN RIVETS (contract 19.3): one pistol in each hand =================
      Everything below is written for the RIGHT gun; `mir` turns a gun track into the left gun's (x, yaw and roll change sign).
      Extra fields of a twin anim: gunL, partsL, hideL (the left gun), ev [t, 'drop', part, side], spin / spinL [[t, radians]]
      (the gun turns about its trigger guard while the hand, on 'spin' keys, stays where the grip was: [t, 'spin', [out, up, back], rot, pose]).
-     Both hands hold their guns the whole time. */
+     Each hand holds its own gun, but for the reload, where they take turns. */
   const mir = (keys) => keys.map((q) => [q[0], [-q[1][0], q[1][1], q[1][2]], [q[2][0], -q[2][1], -q[2][2]], q[3]]);
   const mono = (keys) => { for (let i = 1; i < keys.length; i++) if (keys[i][0] < keys[i - 1][0] + 0.012) keys[i][0] = keys[i - 1][0] + 0.012; return keys; };
   const HELD = (d) => [[0, 'rest'], [0.1, 'rest', U, U, 'rivet-twin-grip'], [d - 0.12, 'rest', U, U, 'rivet-twin-grip'], [d, 'rest']];
 
-  /* THE PAIR'S RELOAD (C15-05), all of it in the picture. Both empty magazines drop out of the grips. Then one gun after the
-     other: its grip goes under the bottom edge for a moment and comes up with a fresh magazine started in the well, crosses to
-     the other hand, stands the base plate on the heel of that hand (which still holds its own gun, muzzle up and out of the way)
-     and is driven down onto it. Empty: both guns are held up side on, and the slides run home, right then left.
-     The meeting: HOLD is the waiting gun, SEAT the one being loaded with its magazine home, both as offsets of a right gun;
-     they were solved together so that the base plate lies on the heel. IN is how far a fresh magazine stands out at first. */
-  const HOLD = [-0.052, 0.04, -0.02], HOLDQ = [0.48, -0.42, 0], SEAT = [-0.0914, 0.0003, 0.0052], SEATQ = [0.43, 0.08, -1.1], IN = 0.42;
-  const MAGWAY = [0, -0.134, 0.041];                                        /* the magazine part's own travel, as in js/guns/pistol.js */
+  /* THE PAIR'S RELOAD (C16-01): fingers on every magazine, one gun worked at a time, close and side on like the single gun's.
+     Both empty magazines drop out. The left gun goes down out of the picture and its hand comes back up with a fresh magazine for
+     the RIGHT gun: held up, swung under the well, driven home with the palm. Then the hands change over: the right gun goes down,
+     the left one comes up, and the right hand loads it the same way, mirrored. Empty: the right hand stays, takes the left gun's
+     slide between thumb and index, draws it off its catch and lets go on the rules' rack; then it fetches its own gun, which comes
+     up side on and drops its slide.
+     HOW A HAND REACHES THE OTHER GUN. A hand's keys are told in the space of the gun it belongs to. While it works on the other one,
+     its own gun (out of sight) is kept turned exactly as that other gun is, and three names lead to the other gun's parts:
+     'part:xmag', 'part:xslide', 'part:xcatch' (linkPair). They are the same nodes under a second name, so each must be given the
+     same values in both tables of parts. */
+  function linkPair() {
+    const A = SS.vm.models && SS.vm.models[0], B = SS.vm.modelL;
+    if (!A || !B || A.parts.xmag || !A.parts.mag || !B.parts.mag) return;
+    const also = (to, from, n) => { const q = from.parts[n]; to.parts['x' + n] = { node: q.node, base: q.base, baseRot: q.baseRot, move: q.move, rot: q.rot, v: 0 }; };
+    for (const n of ['mag', 'slide', 'catch']) also(A, B, n);
+    also(B, A, 'mag');
+    const sw = B.parts.magswing, up = B.parts.magrise;                         /* the left gun's magazine comes from the right */
+    sw.move = [-sw.move[0], sw.move[1], sw.move[2]]; sw.rot = [sw.rot[0], -sw.rot[1], -sw.rot[2]]; up.move = [-up.move[0], up.move[1], up.move[2]];
+  }
+  /* a hand key of the single gun's left hand, for the hand on the other gun's parts: `right` mirrors it */
+  const cross = (k, right, name) => [k[0], name || 'part:x' + k[1], right ? [-k[2][0], k[2][1], k[2][2]] : k[2], right ? [k[3][0], -k[3][1], -k[3][2]] : k[3], k[4], k[5]];
   function twinReload(r, empty) {
-    const d = r.dur, mo = r.magOut, mi = r.magIn, m2 = r.magIn2 !== undefined ? r.magIn2 : mi + (d - mi) * 0.5, rk = r.rack;
-    const UP = [0.0, 0.07, -0.012], UPQ = [0.3, -0.06, -0.5];                 /* raised and canted out: the empty one has room to fall */
-    const BELT = [0.012, -0.036, 0.03], BELTQ = [0.42, -0.1, -0.35];          /* the grip under the bottom edge, the slide still in sight */
-    /* the gun stands off the heel by as much as its magazine still stands out */
-    const off = new THREE.Vector3(MAGWAY[0], MAGWAY[1], MAGWAY[2]).multiplyScalar(-IN)
-      .applyEuler(new THREE.Euler(TWIN.hipRot[0] + SEATQ[0], TWIN.hipRot[1] + SEATQ[1], TWIN.hipRot[2] + SEATQ[2], 'YXZ'));
-    const PRE = [SEAT[0] + off.x, SEAT[1] + off.y, SEAT[2] + off.z];
+    linkPair();
+    const d = r.dur, mo = r.magOut, mi = r.magIn, m2 = r.magIn2 !== undefined ? r.magIn2 : mi + (d - mi) * 0.5, rk = r.rack, u = mo / 0.385;
+    const h0 = TWIN.hip, e0 = TWIN.hipRot, SH = [0.12, -0.108, -0.43], SE = [0, 0.08, 0];                       /* the pair's hip and the single gun's */
+    const pos = (p) => [p[0] + SH[0] - h0[0], p[1] + SH[1] - h0[1], p[2] + SH[2] - h0[2]];                       /* the single gun's working places, for the pair */
+    const rot = (q) => [q[0] + SE[0] - e0[0], q[1] + SE[1] - e0[1], q[2] + SE[2] - e0[2]];
+    const as = (q) => [q[0] + SE[0] - e0[0], -q[1] - SE[1] - e0[1], -q[2] - SE[2] - e0[2]];                      /* turned as the other gun is when that one stands at q */
+    const LOW = [0.05, -0.29, 0.05];
+    /* (the viewmodel lifts every key of a reload that lies below -0.12, see keepInView: these are meant to be out of sight, so
+       they carry the opposite of that lift) */
+    const low = (t, q) => [t, [LOW[0] + 0.023, LOW[1] - 0.152, LOW[2] + 0.105], [q[0] - 1.47, q[1] - 0.14, q[2] + 0.2]];
+    const UP = [-0.012, 0.07, 0.02], UPQ = [0.3, -0.02, -0.42];                   /* raised and canted out: the empty one has room to fall */
+    /* the steps of one gun's loading, from its magIn */
+    const T = (at) => ({ at, up: at - 0.375 * u, hero: at - 0.27 * u, go: at - 0.235 * u, well: at - 0.13 * u, lip: at - 0.1 * u });
+    const one = T(mi), two = T(m2);
+    const work = (s) => [[s.hero, P, Q], [s.go, [P[0] + 0.003, P[1] + 0.003, P[2]], [Q[0], Q[1] + 0.03, Q[2] + 0.02]],
+      [s.well, [P[0] - 0.008, P[1] + 0.002, P[2] + 0.004], [Q[0] + 0.05, Q[1] - 0.02, Q[2] - 0.08]],
+      [s.at - 0.01, [P[0] - 0.006, P[1] - 0.004, P[2] + 0.004], [Q[0] + 0.03, Q[1] - 0.02, Q[2] - 0.08]],
+      [s.at + 0.045, [P[0] + 0.004, P[1] + 0.02, P[2] - 0.004], [Q[0] + 0.13, Q[1], Q[2] + 0.03]]];
+    const rack = empty ? [[rk - 0.17 * u, P2, Q2], [rk - 0.1 * u, P2, Q2], [rk - 0.012, [P2[0] + 0.004, P2[1] + 0.006, P2[2] - 0.016], [Q2[0] - 0.05, Q2[1], Q2[2]]],
+      [rk + 0.05, [P2[0] + 0.006, P2[1] - 0.012, P2[2] - 0.026], [Q2[0] - 0.19, Q2[1] + 0.03, Q2[2] + 0.06]]] : [];
     const drop = (lag) => [[0, R, R], [mo * 0.8 + lag, UP, UPQ],
-      [mo + 0.03 + lag, add3(UP, 0.003, 0.012, 0), add3(UPQ, -0.12, 0.03, -0.1)],            /* the flick that throws the old one clear */
-      [mo + 0.16 + lag, add3(UP, 0, -0.004, 0), UPQ]];
-    const load = (k, at, x, z) => k.push([at - 0.38, BELT, BELTQ], [at - 0.33, add3(BELT, -0.003, 0.004, 0), add3(BELTQ, 0.05, 0.03, -0.06)],
-      [at - 0.12, add3(PRE, x, 0, z), SEATQ], [at + 0.01, add3(SEAT, x, 0, z), SEATQ],
-      [at + 0.045, add3(SEAT, x + 0.003, 0.004, z), add3(SEATQ, 0.04, 0, 0.04)]);
-    const wait = (k, from, at) => k.push([from, HOLD, HOLDQ], [at - 0.1, add3(HOLD, 0.002, -0.003, 0), HOLDQ],
-      [at + 0.02, add3(HOLD, 0, 0, 0), HOLDQ], [at + 0.05, add3(HOLD, 0.006, -0.005, 0), add3(HOLDQ, -0.03, -0.04, -0.06)]);      /* takes the knock */
-    const A = drop(0), B = drop(0.09);
-    load(A, mi, 0.003, 0); wait(A, m2 - 0.2, m2);
-    wait(B, mi - 0.2, mi); load(B, m2, 0.008, 0.006);          /* (3 mm out: the middle finger clears the other gun) */
-    const end = (k, lag) => {
-      if (empty) k.push([rk - 0.06 + lag, [-0.012, 0.06, 0.0], [0.42, 0.12, -0.42]],
-        [rk + 0.07 + lag, [-0.01, 0.046, -0.014], [0.2, 0.1, -0.36]],                                              /* the slide slams home */
-        [rk + 0.2 + lag, [-0.004, 0.03, -0.002], [0.16, 0.04, -0.2]]);
-      else { const q = k[k.length - 1], h = (q[0] + d - 0.05) / 2; k.push([h, [q[1][0] * 0.5, q[1][1] * 0.5 + 0.006, q[1][2] * 0.5], [q[2][0] * 0.5, q[2][1] * 0.5, q[2][2] * 0.5]]); }
-      k.push([d - (empty ? 0.1 : 0.05), [0.002, -0.005, 0.002], [-0.04, 0.01, 0.03]], [d, R, R]);
-      return mono(k);
+      [mo + 0.03 + lag, add3(UP, 0.003, 0.012, 0), add3(UPQ, -0.12, 0.03, 0.12)], [mo + 0.1 + lag, add3(UP, 0, -0.002, 0), UPQ]];       /* the flick that throws the old one clear */
+    const turned = (s) => [s.up, add3(P, 0.004, -0.008, -0.006), Q];              /* (turned to its place before the hand comes in view: the offsets of a crossing hand are only true when both guns stand alike) */
+    const worked = (list) => list.map((k) => [k[0], pos(k[1]), rot(k[2])]), hidden = (list) => list.map((k) => low(k[0], as(k[2])));
+    const second = work(two).concat(rack), change = mi + 0.235 * u;
+    /* the right gun: worked on, then down while its hand works on the left one, then up again */
+    const A = drop(0).concat(worked([turned(one)].concat(work(one), [[mi + 0.12 * u, add3(P, 0.004, 0.012, -0.004), add3(Q, 0.08, 0, 0.02)]])), [low(change, as(Q))], hidden(second));
+    /* the left gun: down first, up for its own loading */
+    const B = drop(0.06 * u).concat([low(mo + 0.29 * u, as(Q))], hidden(work(one)), [low(mi + 0.105 * u, as(Q))], worked([[mi + 0.225 * u, add3(P, 0.004, -0.012, -0.006), Q], [two.up + 0.025 * u, add3(P, 0.004, -0.008, -0.006), Q]].concat(second)));
+    const back = empty ? rk + 0.19 * u : m2 + 0.165 * u, home = rk + 0.36 * u;              /* the right hand is on its own grip again */
+    A.push(low(back, as(empty ? Q2 : Q)));
+    if (empty) A.push([home - 0.03, pos([-0.02, 0.07, 0.03]), rot([0.4, 0.35, -0.3])], [home + 0.02, pos([-0.02, 0.074, 0.03]), rot([0.42, 0.36, -0.32])],
+      [home + 0.07, pos([-0.018, 0.058, 0.016]), rot([0.26, 0.32, -0.24])]);
+    B.push([empty ? rk + 0.3 * u : m2 + 0.2 * u, pos([-0.03, 0.045, 0.02]), rot([0.14, 0.14, -0.15])]);
+    for (const k of [A, B]) k.push([d - (empty ? 0.09 : 0.05), [0.002, -0.005, 0.002], [-0.04, 0.01, 0.03]], [d, R, R]);
+    /* the magazines: out along the grip, then the fresh one on its carriers */
+    const mags = (s, lag) => ({
+      magrise: [[0, 0], [mo + 0.1 + lag, 0], [mo + 0.112 + lag, 1], [s.up, 1], [s.hero, 0], [d, 0]],
+      magswing: [[0, 0], [mo + 0.1 + lag, 0], [mo + 0.112 + lag, 1], [s.go, 1, 'inout'], [s.well, 0], [d, 0]],
+      mag: [[0, 0], [mo - 0.03 + lag, 0], [mo + 0.03 + lag, 0.25], [mo + 0.1 + lag, 1], [mo + 0.112 + lag, HERO], [s.go, HERO, 'inout'], [s.well - 0.012, UNDERWELL],
+        [s.lip, 0.42, 'in'], [s.at + 0.012, 0], [d, 0]]
+    });
+    const parts = mags(one, 0), partsL = mags(two, 0.06 * u);
+    parts.xmag = partsL.mag; partsL.xmag = parts.mag;
+    const hide = { mag: [mo + 0.1, one.up] }, hideL = { mag: [mo + 0.1 + 0.06 * u, two.up] };
+    hide.xmag = hideL.mag; hideL.xmag = hide.mag;
+    /* a hand on the other gun's magazine: it lets go at the lip of the well, drops under the plate, and the palm drives it home */
+    const PALMX = add3(PALMAT, 0, -0.006, 0), UNDER = [-0.034, -0.07, 0.004],
+      UNDERQ = eul(new THREE.Quaternion().setFromEuler(new THREE.Euler(PALMUP[0], PALMUP[1], PALMUP[2], 'YXZ')).slerp(GRASPQ, 0.3));
+    const off = (k, dt, x, y) => [k[0] + dt, k[1], add3(k[2], x, y, 0), k[3], k[4]];       /* the same hold, opened and a little clear of the metal */
+    const load = (s, right) => {
+      const L = [onMag(s.up - (right ? 0.018 : 0.04) * u, 1), onMag(s.hero, 1)];
+      swingKeys(L, s.go, s.well, 1, 0);
+      L.push(onMag(s.lip - 0.014 * u, 0), onMag(s.lip, 0, 'rivet-lift'), off(onMag(s.lip, 0, 'rivet-lift'), 0.012 * u, -0.018, -0.008), [s.at - 0.048 * u, 'mag', UNDER, UNDERQ, 'rivet-push'], [s.at - 0.006, 'mag', PALMX, PALMUP, 'rivet-push'], [s.at + 0.026, 'mag', PALMX, PALMUP, 'rivet-push'], [s.at + 0.026 + 0.022 * u, 'mag', add3(PALMX, -0.014, -0.045, 0.012), PALMUP, 'rivet-push']);
+      if (!right) L.push([s.at + 0.026 + 0.05 * u, 'mag', add3(PALMX, -0.034, -0.085, 0.024), PALMUP, 'rivet-loose']);      /* (the right hand goes straight on: a stop here made its next step 132 mm in one tick) */
+      return L.map((k) => cross(k[4] === 'rivet-mag' ? k.slice(0, 4).concat('rivet-mag-hold', k.slice(5)) : k, right));
     };
-    const magKeys = (lag, at) => [[0, 0], [mo - 0.03 + lag, 0], [mo + 0.03 + lag, 0.25], [mo + 0.1 + lag, 1], [at - 0.39, 1], [at - 0.38, IN],
-      [at - 0.12, IN], [at + 0.01, 0], [d, 0]];
-    const a = {
-      dur: d,
-      gun: end(A, 0), gunL: mir(end(B, 0.05)),
-      parts: { mag: magKeys(0, mi) }, partsL: { mag: magKeys(0.09, m2) },
-      hide: { mag: [mo + 0.1, mi - 0.38] }, hideL: { mag: [mo + 0.19, m2 - 0.38] },
-      ev: [[mo + 0.1, 'drop', 'mag', 0], [mo + 0.19, 'drop', 'mag', 1]],
-      R: HELD(d), L: HELD(d)
-    };
+    const G = 'rivet-twin-grip', grip = (t) => [t, 'rest', U, U, G];
+    const L = [[0, 'rest'], grip(0.1), grip(one.up - 0.11 * u)].concat(load(one, false), [[mi + 0.138 * u, 'away', [-0.15, -0.23, -0.33], [0.5, -0.3, -0.8], 'rivet-loose'], grip(mi + 0.17 * u), grip(d - 0.12), [d, 'rest']]);
+    const Rk = [[0, 'rest'], grip(0.1), grip(two.up - 0.085 * u)].concat(load(two, true));
+    const iL = [[0, G], [one.up - 0.11 * u, G], [one.up - 0.045 * u, 'rivet-mag-hold'], [one.lip - 0.014 * u, 'rivet-mag-hold'], [one.lip + 0.012 * u, 'rivet-lift'], [mi + 0.012, 'rivet-push'], [mi + 0.026 + 0.022 * u, 'rivet-push'], [mi + 0.026 + 0.05 * u, 'rivet-loose'], [mi + 0.11 * u, 'rivet-loose'], [mi + 0.16 * u, G], [d, G]];
+    const iR = [[0, G], [two.up - 0.085 * u, G], [two.up - 0.025 * u, 'rivet-mag-hold'], [two.lip - 0.014 * u, 'rivet-mag-hold'], [two.lip + 0.012 * u, 'rivet-lift'], [m2 + 0.012, 'rivet-push'], [m2 + 0.026 + 0.022 * u, 'rivet-push'], [m2 + 0.026 + 0.05 * u, 'rivet-loose']];
     if (empty) {
-      a.parts.slide = [[0, 1], [rk, 1], [rk + 0.05, 0]]; a.parts.catch = [[0, 1], [rk - 0.02, 1], [rk, 0]];
-      a.partsL.slide = [[0, 1], [rk + 0.05, 1], [rk + 0.1, 0]]; a.partsL.catch = [[0, 1], [rk + 0.03, 1], [rk + 0.05, 0]];
+      const PULL = 1.16, c = SS.vm.modelL && SS.vm.modelL.parts.catch, at = c ? partSpot(c) : [0, 0, 0];
+      const free = (x, y, z) => { const o = offSlide(PULL, x, y, z); return [o[0] + at[0], o[1] + 0.066 - at[1], o[2] + 0.032 - at[2]]; };        /* (x is mirrored with the rest, so the spot's own x counts the other way) */
+      Rk.push([rk - 0.25 * u, 'away', [-SIDE2[0], SIDE2[1], SIDE2[2]], [ASIDEQ[0], -ASIDEQ[1], -ASIDEQ[2]], 'rivet-loose']);
+      Rk.push(...[[rk - 0.185 * u, 'slide', add3(RACK, -0.022, 0.012, 0.022), RACKQ, 'rivet-reach'], [rk - 0.135 * u, 'slide', RACK, RACKQ, 'rivet-hold'],
+        [rk - 0.012, 'slide', RACK, RACKQ, 'rivet-hold'], [rk, 'catch', free(0, 0, 0), RACKQ, 'rivet-hold'], [rk + 0.05, 'catch', free(-0.012, 0.008, 0.03), RACKQ, 'rivet-reach']].map((k) => cross(k, true)));
+      iR.push([rk - 0.25 * u, 'rivet-loose'], [rk - 0.185 * u, 'rivet-reach'], [rk - 0.14 * u, 'rivet-hold'], [rk, 'rivet-hold'], [rk + 0.05, 'rivet-reach']);
+      partsL.slide = [[0, 1], [rk - 0.11 * u, 1], [rk - 0.012, PULL], [rk + 0.006, PULL], [rk + 0.05, 0]]; partsL.catch = [[0, 1], [rk - 0.05, 1], [rk - 0.02, 0]];
+      const shut = mi + 0.4 * u;                  /* the right gun's own slide goes home while that gun is down out of the picture: nothing runs by itself in view */
+      parts.slide = [[0, 1], [shut, 1], [shut + 0.05, 0]]; parts.catch = [[0, 1], [shut - 0.03, 1], [shut, 0]];
+      parts.xslide = partsL.slide; parts.xcatch = partsL.catch;
     }
-    return a;
+    Rk.push(grip(back), grip(d - 0.12), [d, 'rest']); iR.push([back - 0.01, G], [d, G]);
+    return {
+      dur: d, gun: mono(A), gunL: mir(mono(B)), parts, partsL, hide, hideL,
+      ev: [[mo + 0.1, 'drop', 'mag', 0], [mo + 0.1 + 0.06 * u, 'drop', 'mag', 1]],
+      R: Rk, L, fingers: { R: { i: iR }, L: { i: iL } }
+    };
+  }
+  /* where a hand key on a part starts from (see `resolve` in js/viewmodel.js), in gun space, the part at rest */
+  function partSpot(pt) {
+    const box = new THREE.Box3(), v = new THREE.Vector3();
+    pt.node.traverse((o) => { if (o.isMesh) { const a = o.geometry.attributes.position; for (let i = 0; i < a.count; i++) box.expandByPoint(v.fromBufferAttribute(a, i)); } });
+    return [pt.base.x + (box.min.x + box.max.x) / 2, pt.base.y + box.min.y + 0.004 - 0.022, pt.base.z + (box.min.z + box.max.z) / 2 + 0.008];
   }
 
   /* THE PAIR'S LOOK-OVER, three beats. 1: both wrists roll the guns flat, sides to the eye. 2: the hands open and each gun
@@ -235,7 +342,18 @@
     'rivet-twin-grip': { base: 'grip', td: [0.2, 0.25, 0.95], tc: [1, 0, -0.2], tj: [0.02, 0.12] },
     'rivet-twin': { base: 'trigger', td: [0.2, 0.25, 0.95], tc: [1, 0, -0.2], tj: [0.02, 0.12] },
     /* the slide between the thumb and the side of the bent index (C15-05) */
-    'rivet-rack': { base: 'pinch', i: [0.8, 1.2, 1.2], m: [0.8, 1.2, 1.1] },
+    'rivet-rack': { base: 'pinch', i: [1.63, 1.352, 0.919], ip: 0.001, m: [1.65, 1.502, 0.747], td: [0.2, 0.6, 0.85], tc: [1, -0.4, -0.2], tj: [0.2, 0.5] },
+    /* a hand on its way: a loose fist, it opens only on what it takes hold of */
+    'rivet-loose': { base: 'fist', i: [1.45, 1.5, 0.75], m: [1.5, 1.55, 0.7], td: [0.8, 0.1, 1.0], tc: [0.3, -0.4, 0.3], tj: [0.25, 0.45] },
+    /* (the same with both digits just on the metal, for the pair, whose hands are not fitted against the other gun) */
+    'rivet-mag-hold': { base: 'hold', i: [0.95, 0.77, 0.52], m: [0.94, 1.17, 0.49], td: [1.2226, 0.2471, 0.3378], tc: [-0.2331, -0.1665, 1.2524], tj: [0.41, 0.59] },
+    'rivet-hold': { base: 'pinch', i: [1.63, 1.352, 0.919], ip: 0.001, m: [1.65, 1.502, 0.747], td: [0.2, 0.6, 0.85], tc: [1, -0.4, -0.2], tj: [0.2, 0.5] },
+    'rivet-reach': { base: 'pinch', i: [1.4, 1.3, 0.8], ip: 0, m: [1.62, 1.5, 0.74], td: [-0.1, 0.95, 0.72], tc: [1, -0.4, -0.2], tj: [-0.05, 0.2] },      /* thumb and index open just before they close on the slide */
+    'rivet-lift': { base: 'hold', i: [0.6, 0.77, 0.5], m: [0.52, 1.1, 0.45], td: [0.95, 0.5, 0.5], tc: [-0.2331, -0.1665, 1.2524], tj: [0.25, 0.35] },          /* the same hold, let go: the first joints open, the tips swing clear of the front */
+    'rivet-push': { base: 'relax', i: [0.45, 0.7, 0.5], m: [0.5, 0.8, 0.5], td: [0.6, 0.35, 0.72], tc: [1, -0.4, 0], tj: [0.4, 0.4] },      /* the pair's: its fingers are not fitted against the other gun, so they stay a little wider */
+    'rivet-heel': { base: 'relax', i: [0.62, 0.95, 0.55], m: [0.72, 1.05, 0.55], td: [0.6, 0.35, 0.72], tc: [1, -0.4, 0], tj: [0.4, 0.4] },                   /* the palm that pushes: fingers off the metal, half closed */
+    /* round a magazine: fingers across the front, thumb across the back */
+    'rivet-mag': { base: 'hold', i: [0.9776, 0.7919, 0.5333], m: [0.9788, 1.2269, 0.5149], td: [1.2226, 0.2471, 0.3378], tc: [-0.2331, -0.1665, 1.2524], tj: [0.4407, 0.629] },
     'rivet-wrap': { base: 'grip', i: [0.52, 0.71, 1.08], m: [0.71, 1.12, 1.45], td: [0.47, -0.197, 0.86], tc: [0.87, -0.14, -0.475], tj: [-0.09, -0.1] }
   };
   const tx = new THREE.Vector3(), ty = new THREE.Vector3(), tz = new THREE.Vector3(), tm = new THREE.Matrix4();

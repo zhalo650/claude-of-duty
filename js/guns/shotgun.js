@@ -1,7 +1,7 @@
 'use strict';
 /* Scrap Storm: the "Scatter Cannon", a short double-barrel break-action coach gun (an original design).
    Model space: +X right, +Y up, the gun points down -Z, metres. Origin: the top of the grip, where the web of the hand sits.
-   Parts: barrels (hinge down around the pin, 1 = open 35 degrees), fore (empty: the support hand's place), shellL / shellR (on feedL / feedR in the barrels, 1 = pulled 0.07 straight
+   Parts: barrels (hinge down around the pin, 1 = open 35 degrees), fore (empty: the support hand's place), shellL / shellR (in the barrels, 1 = pulled 0.07 straight
    back out of the chambers; they are full size, 70 x 20 mm), latch (top lever, 1 = pushed to the right), trigger (front), trigger2 (rear, an extra).
    TIP: the whole gun is built level and then tipped muzzle-up by SS.shotgunTip radians about the origin (anchors and parts too), so
    that aimed the eye looks up the rib onto the bead with the breech, the stock and both hands low. The raised white bead is the
@@ -10,8 +10,9 @@
    Loads with only three.js, core.js and kit.js. */
 (function () {
   const SS = window.SS, TIP = SS.shotgunTip = 0.205;
-  /* from a chamber's line to the belt, in the barrels' own space (js/vm/shotgun.js brings the shells along it) */
-  SS.shotgunFeed = [-0.172, -0.157, 0.055];
+  /* js/vm/shotgun.js moves the shells, this file only builds what they ride on. In the fist the second one lies across the palm:
+     this turn (radians, about its rim) from the direction of the bore is the part 'stow' at 1 */
+  SS.shotgunStow = [-1.5218, 1.0203, 0.9791];
 
   SS.kit.register('shotgun', function (k, K) {
     const C = K.C;
@@ -255,20 +256,37 @@
     brl.tubeY(worn, 0.0024, 0.0024, 0.0020, 0, -0.0136, LZ(0.228), 8);
 
     /* ---- the two shells: children of the barrels, pivot = the centre of the rim, flush with the breech face ---- */
-    /* (each rides on an empty part, feedL / feedR: 1 = down and out at the player's belt, 0 = in line with its chamber. It keeps
-       the direction of the bore all the way, so the first-person hand can carry it with one grip) */
-    const feeds = {};
+    /* (each rides on empty parts, alongX / alongY + its side (1 = 100 mm), so it can travel anywhere and still keep the direction of the
+       bore: the first-person hand carries it with one grip. stow (right one only): 1 = lying across the palm in the curled
+       fingers. load: an empty part, the point between thumb and index: the hand rides on it.
+       spentL / spentR: the two fired cases, inside the live ones and drawn only in their flight out of the chambers; flyZ, flyX, flyY
+       (1 = 100 mm back, across, up in the barrels' space) are the path, spent turns them end over end, 1 radian = 1) */
+    const slideX = {}, slideY = {}, back = {}, side = {}, rise = {}, spent = {};
+    const soot = K.matte(0xa07a38);
     const mkShell = (name, sx) => {
-      const s = (feeds[sx] = brl.part(sx < 0 ? 'feedL' : 'feedR', 0, 0, 0)).part(name, sx * BX, BY, LZ(BF));
+      const S = sx < 0 ? 'L' : 'R';
+      slideX[sx] = brl.part('alongX' + S, 0, 0, 0);
+      slideY[sx] = slideX[sx].part('alongY' + S, 0, 0, 0);
+      const s = sx < 0 ? slideY[sx].part(name, sx * BX, BY, LZ(BF)) : (slideY.stow = (slideY.back = slideY[sx].part('alongZR', 0, 0, 0)).part('stow', sx * BX, BY, LZ(BF))).part(name, 0, 0, 0);
       s.tube(brass, 0.0113, 0.0113, 0.0017, 0, 0, -0.00085, 22);                 /* rim */
       s.tube(brass, 0.0104, 0.0104, 0.0160, 0, 0, -0.0097, 22);                  /* brass head */
       s.tube(hull, 0.0100, 0.0100, 0.0462, 0, 0, -0.0408, 20);                   /* red hull */
       s.tube(hull, 0.0087, 0.0100, 0.0061, 0, 0, -0.0669, 20);                   /* rolled crimp: 70 mm over all */
       s.tube(cap, 0.0034, 0.0034, 0.0006, 0, 0, 0.0001, 10);                     /* primer */
       s.tube(blk, 0.0009, 0.0009, 0.0007, 0, 0, 0.0002, 6);
+      back[sx] = brl.part('flyZ' + S, sx * BX, BY, LZ(BF) - 0.034);
+      side[sx] = back[sx].part('flyX' + S, 0, 0, 0);
+      rise[sx] = side[sx].part('flyY' + S, 0, 0, 0);
+      const e = spent[sx] = rise[sx].part('spent' + S, 0, 0, 0);                  /* (one paint kind: one drawing call a case) */
+      e.tube(soot, 0.0108, 0.0108, 0.0015, 0, 0, 0.0325, 18);
+      e.tube(soot, 0.0099, 0.0099, 0.0155, 0, 0, 0.0240, 18);
+      e.tube(hull, 0.0096, 0.0096, 0.0460, 0, 0, -0.0067, 18);
+      e.tube(blk, 0.0084, 0.0084, 0.0004, 0, 0, -0.0298, 16);                     /* the crimp has opened: a dark, empty mouth */
+      e.tube(blk, 0.0028, 0.0028, 0.0004, 0, 0, 0.0334, 8);
       return s;
     };
     const shellL = mkShell('shellL', -1), shellR = mkShell('shellR', 1);
+    const loadX = brl.part('loadX', -BX, BY, LZ(BF)), loadY = loadX.part('loadY', 0, 0, 0), load = loadY.part('load', 0, 0, 0);
 
     /* =====================================================================================================
        LATCH (moving): the top lever. Pivot on the tang right behind the fences, tilted to lie on the tang.
@@ -304,7 +322,6 @@
     const RX = new THREE.Matrix4().makeRotationX(TIP), pv = new THREE.Vector3();
     for (const it of k.items) it.geo.applyMatrix4(RX);
     for (const kid of k.kids) { kid.node.position.applyMatrix4(RX); kid.node.rotation.x += TIP; }
-    const FEED = SS.shotgunFeed;
     const spec = {
       anchors: {
         muzzle: [0, BY, -MUZ - 0.002], muzzleL: [-MX, BY, -MUZ - 0.002], muzzleR: [MX, BY, -MUZ - 0.002],
@@ -320,7 +337,14 @@
       parts: {
         barrels: { kit: brl, rot: [-OPEN, 0, 0] },
         fore: { kit: fore },
-        feedL: { kit: feeds[-1], move: FEED }, feedR: { kit: feeds[1], move: FEED },
+        alongXL: { kit: slideX[-1], move: [0.1, 0, 0] }, alongXR: { kit: slideX[1], move: [0.1, 0, 0] },
+        alongYL: { kit: slideY[-1], move: [0, 0.1, 0] }, alongYR: { kit: slideY[1], move: [0, 0.1, 0] },
+        alongZR: { kit: slideY.back, move: [0, 0, 0.07] }, stow: { kit: slideY.stow, rot: SS.shotgunStow },
+        loadX: { kit: loadX, move: [0.1, 0, 0] }, loadY: { kit: loadY, move: [0, 0.1, 0] }, load: { kit: load, move: [0, 0, 0.07] },
+        flyZL: { kit: back[-1], move: [0, 0, 0.1] }, flyZR: { kit: back[1], move: [0, 0, 0.1] },
+        flyXL: { kit: side[-1], move: [0.1, 0, 0] }, flyXR: { kit: side[1], move: [0.1, 0, 0] },
+        flyYL: { kit: rise[-1], move: [0, 0.1, 0] }, flyYR: { kit: rise[1], move: [0, 0.1, 0] },
+        spentL: { kit: spent[-1], rot: [1, 0.12, 0] }, spentR: { kit: spent[1], rot: [1, -0.1, 0] },
         shellL: { kit: shellL, move: [0, 0, 0.07] },
         shellR: { kit: shellR, move: [0, 0, 0.07] },
         latch: { kit: latch, rot: [0, 0.38, 0] },

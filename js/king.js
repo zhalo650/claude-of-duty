@@ -13,6 +13,8 @@
    and a perch is no shelter (lobbed shells, then a stomp that shakes you off).
    Cost (19.1): the numbers read every tick are looked up once when he arrives (tune()), line-of-sight casts are
    skipped when they cannot change the answer, and the heartbeat loop is fed 12 times a second, not every tick.
+   His body is solid to the eye: after every tick (solo, host and a guest's mirror) a player inside his footprint is moved out
+   the shortest open way (keepOut); a charge that lands throws you clear in front of him, and the death view backs away from him.
    Test hooks: bot.brain is his state (act, at, hits, wp, fix, fx, fz, lost), SS.king.leave(bot). */
 (function () {
   'use strict';
@@ -218,7 +220,7 @@
       cd: { sweep: 0.5, slam: 3, charge: 4, cannon: 2.5, stomp: 2, quake: 0 }, gcd: 0.5, anger: 1, phase: 0, tid: 0, stick: 0,
       high: 0, blind: 0, flashAt: -9, ex0: 0, ez0: 0, beat: 0, stride: 0, steps: 0, hug: 0, air: 0, age: 0, alone: 0, stuckT: 0, stuckN: 0, sx: b.x, sz: b.z, detour: 0, breakT: 0, smashT: 0,
       wp: { x: b.x, z: b.z }, wpT: 0, dirX: 0, dirZ: 1, shots: 0, shotT: 0, ringT: -1, ringN: 0, ringDone: {}, losT: 0, los: true, hits: {},
-      hold: 0, graceT: 0, en: null, vy0: 0, burst: false, vaulted: false,
+      hold: 0, graceT: 0, landed: false, en: null, vy0: 0, burst: false, vaulted: false,
       /* the hunt: fix = he knows where his target is; (fx, fy, fz) the last known spot; lost = seconds without a fix */
       fix: true, guess: false, fid: -1, fx: b.x, fy: 0, fz: b.z, fixT: 0, lost: 0, foundT: 0, sPhase: 0, sT: 0, yaw0: 0, cx: 0, cz: 0, shelled: false, idle: 0
     };
@@ -454,6 +456,7 @@
     if (act !== 'recover') b.s.mode = act === 'stomp' || act === 'quake' ? 'slam' : act;
     b.invuln = act === 'warn' || act === 'vault' || act === 'enter' || act === 'leave' || (b.mode === 'hunt' && act === 'roar');
     if (act !== 'recover') hideMarks();
+    k.landed = false;
   }
   function recover(b, dur, open) {
     enter(b, 'recover', dur);
@@ -487,6 +490,8 @@
 
   /* one walking tick toward (gx, gz); returns how fast he went */
   function walk(b, k, dt, gx, gz, mul) {
+    /* you are down: he stands over the spot, he does not walk into the death view */
+    if (SS.game.mode !== 'play' && !k.leaving && hypot(gx - b.x, gz - b.z) < SEEN) { b.s.move *= Math.max(0, 1 - 6 * dt); return 0; }
     const climb = k.breakT > 0 ? 6.9 : b.kingClimb;
     if ((k.wpT -= dt) <= 0) { k.wpT = 0.2; waypoint(b, gx, gz, climb, k.wp); }
     let dx = k.wp.x - b.x, dz = k.wp.z - b.z, want = Math.atan2(dx, dz);
@@ -618,7 +623,16 @@
     if ((!b.model || typeof s.steps !== 'number') && (k.stride += v * dt) >= 4) { k.stride = 0; footfall(b); }
     if ((k.smashT -= dt) <= 0) { k.smashT = 0.08; smash(b); }
     for (const q of targets(ctx)) {
-      if (hypot(q.x - b.x, q.z - b.z) < b.r + 0.7 && (q.x - b.x) * k.dirX + (q.z - b.z) * k.dirZ > 0 && q.y - b.y < 3 && q.y - b.y > -2.5 && hurt(b, ctx, q, 'charge', hit(b, 'charge'), 20)) { s.charge = 0; recover(b, 1, false); return; }
+      const qx = q.x - b.x, qz = q.z - b.z, on = qx * k.dirX + qz * k.dirZ, R = b.r + 0.7;
+      if (on <= 0 || q.y - b.y >= 3 || q.y - b.y <= -2.5) continue;
+      if (hypot(qx, qz) >= R) {
+        /* his chest is not there yet, but the claws he carries in front of it are. They land it for him, unless you are on
+           your way out: whoever would be clear when the chest arrives has dodged, as ever */
+        const off = qx * k.dirZ - qz * k.dirX, slip = (q.vx || 0) * k.dirZ - (q.vz || 0) * k.dirX;
+        if (Math.abs(off) >= R || !within(b, q.x, q.y + EYE, q.z, GAP + v * dt)) continue;
+        if (Math.abs(off + slip * Math.max(0, on - Math.sqrt(R * R - off * off)) / v) >= R) continue;
+      }
+      if (hurt(b, ctx, q, 'charge', hit(b, 'charge'), 20)) { s.charge = 0; recover(b, 1, false); k.landed = true; if (isMe(ctx, q)) fling(b, k.dirX, k.dirZ); return; }
     }
     if (!free) {                               /* into something he cannot step over: the free window */
       s.charge = 0; s.attack = 0; shakeBy(b, t, 0.8); snd('boss_slam', 1); snd('boss_stagger', 0.7);
@@ -856,7 +870,10 @@
         /* the blow stays on the body for a beat, so the model can follow it through */
         if (k.at > 0.35) { s.mode = 'walk'; s.attack = Math.max(0, s.attack - dt * 2.5); }
         turn(b, k, dt, Math.atan2(dx, dz), 0.7);
-        if (d > b.r + 2.4) walk(b, k, dt, t.x, t.z, 0.3);
+        if (k.landed) {                      /* after a charge that landed he gives ground, so that you see what hit you */
+          const v = 4 * clamp((SEEN - d) / 1.5, 0, 1);
+          move(b, k, dt, -dx / d * v, -dz / d * v, b.kingClimb); s.move = Math.min(0.6, v / 4.6);
+        } else if (d > b.r + 2.4) walk(b, k, dt, t.x, t.z, 0.3);
         else { move(b, k, dt, Math.cos(b.yaw) * 0.9, -Math.sin(b.yaw) * 0.9, b.kingClimb); s.move = 0.3; }   /* shifts his weight round you */
         if (k.at >= k.dur) { s.open = 0; s.attack = 0; enter(b, 'walk', 0); }
         break;
@@ -966,6 +983,148 @@
     }
   };
 
+  /* ---------- solid to the eye ---------- */
+  /* The player's collision knows only the yard, so the King could walk his plates over the camera. His footprint at eye
+     height is a set of circles: every hit sphere cut at that height, his trunk, and the hind legs that have no sphere. */
+  const GAP = 0.6, EYE = 1.62, SEEN = 7;             /* SEEN: from here he fits in the view */
+  const cut = [];
+  for (let i = 0; i < 16; i++) cut.push({ x: 0, z: 0, r: 0 });
+  let cuts = 0;
+  function put(b, sin, cos, lx, lz, r) {
+    if (cuts >= cut.length) return;
+    const c = cut[cuts++];
+    c.x = b.x + lx * cos + lz * sin; c.z = b.z - lx * sin + lz * cos; c.r = r;
+  }
+  function slice(b, ey, gap) {
+    const sin = Math.sin(b.yaw), cos = Math.cos(b.yaw), up = ey - b.y;
+    cuts = 0;
+    for (const h of b.def.hit) {
+      const R = h.r + gap, dy = h.y - up;
+      if (Math.abs(dy) < R) put(b, sin, cos, h.x, h.z, Math.sqrt(R * R - dy * dy));
+    }
+    if (up > -1 && up < 5.2) put(b, sin, cos, 0, 0, b.r + gap);
+    if (up > -1 && up < 3.4) { put(b, sin, cos, 2.4, -2.2, 0.5 + gap); put(b, sin, cos, -2.4, -2.2, 0.5 + gap); }
+  }
+  const inCut = (x, z) => { for (let i = 0; i < cuts; i++) { const c = cut[i], dx = x - c.x, dz = z - c.z; if (dx * dx + dz * dz < c.r * c.r - 1e-6) return true; } return false; };
+  function within(b, x, y, z, gap) { slice(b, y, gap); return inCut(x, z); }
+  /* how far along (ux, uz) until (x, z) is out of every circle */
+  function exit(x, z, ux, uz) {
+    let t = 0;
+    for (let again = true, n = 0; again && n < 12; n++) {
+      again = false;
+      for (let i = 0; i < cuts; i++) {
+        const c = cut[i], dx = x + ux * t - c.x, dz = z + uz * t - c.z, q = dx * dx + dz * dz - c.r * c.r;
+        if (q >= -1e-6) continue;
+        const along = dx * ux + dz * uz;
+        t += -along + Math.sqrt(along * along - q) + 0.01; again = true;
+      }
+    }
+    return t;
+  }
+  /* may the player be moved from here to t metres along (ux, uz)? never into or through a wall, never into the sludge */
+  const foot = { x: 0, y: 0, z: 0, vy: 0 };
+  function room(p, ux, uz, t) {
+    const step = p.y + 0.5;
+    for (let s = 0.5; s < t; s += 0.5) if (W.heightAt(p.x + ux * s, p.z + uz * s) > step) return false;
+    foot.x = p.x + ux * t; foot.y = p.y; foot.z = p.z + uz * t; foot.vy = 0;
+    const x = foot.x, z = foot.z;
+    if (W.hazardAt && W.hazardAt(x, z)) return false;
+    W.resolveCircle(foot, p.r, step);
+    return hypot(foot.x - x, foot.z - z) < 0.02;
+  }
+  const isMe = (ctx, q) => !(ctx.targets && ctx.targets.length) || !SS.net || q.id === SS.net.myId;
+  const RAYS = 32;
+  function keepOut(b, gap) {
+    const p = SS.game.p, ey = p.y + p.eyeH;
+    slice(b, ey, gap);
+    if (!inCut(p.x, p.z)) return;
+    let best = 1e9, bx = 0, bz = 0, back = 1e9, kx = 0, kz = 0;
+    const a0 = Math.atan2(p.x - b.x, p.z - b.z);                    /* the first ray points straight away from him */
+    for (let i = 0; i < RAYS; i++) {
+      const a = a0 + (i & 1 ? -1 : 1) * ((i + 1) >> 1) * 2 * Math.PI / RAYS, ux = Math.sin(a), uz = Math.cos(a), t = exit(p.x, p.z, ux, uz);
+      if (t < best && room(p, ux, uz, t)) { best = t; bx = ux; bz = uz; }
+      if (t < back && W.heightAt(b.x - ux * t, b.z - uz * t) <= Math.max(N_.climb, b.y + 0.5)) { back = t; kx = ux; kz = uz; }
+    }
+    if (best > (gap > 1 ? 3 : 1.2) && back < best - 0.3) {             /* your back is to a wall: he is the one who gives way */
+      b.x -= kx * back; b.z -= kz * back;
+      if (b.group) { b.group.position.x = b.x; b.group.position.z = b.z; }
+      if (b.shadow) { b.shadow.position.x = b.x; b.shadow.position.z = b.z; }
+      return;
+    }
+    if (best > 1e8) return;
+    p.x += bx * best; p.z += bz * best;
+    const into = p.vx * bx + p.vz * bz;                             /* and no speed left that carries you back in */
+    if (into < 0 && !p.mantling) { p.vx -= bx * into; p.vz -= bz * into; }
+  }
+  /* a charge that lands: off your feet and away in front of him, down whichever way is open */
+  function fling(b, dx, dz) {
+    const p = SS.game.p;
+    if (!p || p.mantling || p.hp <= 0) return;
+    let ux = p.x - b.x, uz = p.z - b.z, l = hypot(ux, uz) || 1;
+    ux = ux / l + dx; uz = uz / l + dz; l = hypot(ux, uz) || 1;
+    const a0 = Math.atan2(ux / l, uz / l);
+    let a = a0, far = -1;
+    for (let i = 0; i < 7; i++) {
+      const w = a0 + (i & 1 ? -1 : 1) * ((i + 1) >> 1) * 0.35;
+      let r = 0;
+      while (r < 6 && room(p, Math.sin(w), Math.cos(w), r + 1)) r++;
+      if (r > far) { far = r; a = w; }
+      if (far >= 6) break;
+    }
+    if (p.sliding) { p.sliding = false; SS.emit('slide', false); }
+    p.vx = Math.sin(a) * 17; p.vz = Math.cos(a) * 17; p.vy = Math.max(p.vy, 4.5); p.grounded = false;
+  }
+  const upKing = () => { for (const b of B.list) if (b.type === 'boss' && !b.dead && b.brain !== null && b.def) return b; return null; };
+  function solid(name) {
+    const tick = B[name];
+    if (!tick) return;
+    B[name] = function () {
+      const playing = SS.game.mode === 'play';
+      const out = tick.apply(this, arguments);
+      if (playing) {
+        const b = upKing();
+        /* the blow that ends the run, and the tick a charge lands: a longer way out, so the picture that stays is of him */
+        if (b) keepOut(b, SS.game.mode !== 'play' || (b.brain && b.brain.landed && b.brain.at === 0) ? 2.2 : GAP);
+      }
+      return out;
+    };
+  }
+  if (B) { solid('update'); solid('mirror'); }
+  /* a guest is hit by message, on his own screen: thrown there */
+  SS.on('hurt', () => {
+    if (!SS.net || !SS.net.guest || !SS.net.guest()) return;
+    const b = upKing(), p = SS.game.p;
+    if (b && b.s.mode === 'charge' && hypot(p.x - b.x, p.z - b.z) < b.r + 3) fling(b, Math.sin(b.yaw), Math.cos(b.yaw));
+  });
+
+  /* The death view (game.js) rises to 9 m beside you, on a side that depends on where you were looking: straight through him
+     half the time. Near him it goes the other way, stays out of his body and looks at the two of you. */
+  const lens = { x: 0, y: 0, z: 0 };
+  function deathView() {
+    const G = SS.game, view = G.deathCam;
+    if (!view || view.king) return;
+    G.deathCam = function (dt) {
+      const p = G.p, b = upKing(), cam = W.camera, near = b && hypot(b.x - p.x, b.z - p.z) < 14;
+      if (near && G.ctx.attack) {                                   /* its first tick: it reads the yaw to choose its side */
+        const yaw = p.yaw, a0 = Math.atan2(p.z - b.z, p.x - b.x);
+        let a = a0;
+        for (const w of [0, 0.5, -0.5, 1, -1]) if (W.los(p.x, p.y + p.eyeH, p.z, p.x + Math.cos(a0 + w) * 9, 10.5, p.z + Math.sin(a0 + w) * 9)) { a = a0 + w; break; }
+        p.yaw = a - Math.PI / 2;
+        view.apply(this, arguments);
+        p.yaw = yaw;
+      } else view.apply(this, arguments);
+      if (!near || b.dead) return;
+      const c = cam.position, sin = Math.sin(b.yaw), cos = Math.cos(b.yaw);
+      for (let n = 0; n < 3; n++) for (const h of b.def.hit) {
+        lens.x = b.x + h.x * cos + h.z * sin; lens.y = b.y + h.y; lens.z = b.z - h.x * sin + h.z * cos;
+        const dx = c.x - lens.x, dy = c.y - lens.y, dz = c.z - lens.z, d = hypot(dx, dy, dz) || 0.01, R = h.r + GAP + 0.3;
+        if (d < R) { const q = R / d; c.set(lens.x + dx * q, lens.y + dy * q, lens.z + dz * q); }
+      }
+      cam.lookAt(p.x + (b.x - p.x) * 0.6, 2.4, p.z + (b.z - p.z) * 0.6);
+    };
+    G.deathCam.king = true;
+  }
+
   K.lobs = lobs;                               /* test hook: the lobbed shells in flight (on, tx, tz, t, T) */
   K.reset = function () {
     for (const q of shells) q.on = false;
@@ -976,5 +1135,5 @@
     hideMarks(); clearLobs();
   };
   tune();
-  SS.on('start', () => { build(); K.reset(); });
+  SS.on('start', () => { build(); deathView(); K.reset(); });
 })();

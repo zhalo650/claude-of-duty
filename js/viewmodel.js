@@ -1069,6 +1069,7 @@
   const k0 = V3(), k1 = V3(), k2 = V3(), k3 = V3(), qa = Qn(), qb = Qn();
   let heldIndex = 0, handledAt = -9;
   const poseOf = (side, key, d) => key[4] || (key[1] === 'rest' ? (fitOf(side, heldIndex) ? 'fit:' + heldIndex : side === 'L' ? d.poseL || 'hold' : d.poseR || 'trigger') : 'hold');
+  const onOther = (key) => key[1].indexOf('part:x') === 0;
   const sameSpot = (A, B) => A[1] === B[1] && A[2] === B[2];
   function handFromTrack(side, keys, t, m, d) {
     const h = hand[side], s = seek(keys, t), i = s.i, j = s.j, k = s.k;
@@ -1092,6 +1093,8 @@
     const u = smooth((k - 0.12) / 0.76);                          /* and the fingers follow */
     h.pa = poseOf(side, A, d); h.pb = poseOf(side, B, d); h.k = u;
     h.free = (A[1] === 'rest' ? 0 : 1) * (1 - u) + (B[1] === 'rest' ? 0 : 1) * u;
+    /* the pair: this hand works on the OTHER gun ('part:x...'), or is on its way between two such keys */
+    h.cross = twin && (onOther(A) || onOther(B)) && A[1] !== 'rest' && B[1] !== 'rest';
   }
   /* A palm that is up and a palm that is down are half a turn apart, where "the short way" flips from frame to frame:
      always roll through the palm-inward pose */
@@ -1724,6 +1727,14 @@
         h.turn[f].copy(way); h.stuck[f] = 0;
         for (let j = 0; j < 3; j++) { const i = f * 3 + j; h.curl[i] = h.solved[i]; if (J[j]) J[j].quaternion.copy(open[i]).slerp(h.want[i], h.curl[i]); }
         J[0].quaternion.premultiply(way);
+        chainMatrices(J, 0);
+        continue;
+      }
+      /* C16 integration: a hand on the other gun shows its pose as written. The fit knows only the hand's own gun, which is out of
+         sight then: a thumb still turning away from that grip stood up to 16 mm in the magazine for 6 ticks */
+      if (h.cross) {
+        h.turn[f].identity(); h.stuck[f] = 0;
+        for (let j = 0; j < 3; j++) { const i = f * 3 + j; h.curl[i] = 1; if (J[j]) J[j].quaternion.copy(h.want[i]); }
         chainMatrices(J, 0);
         continue;
       }
